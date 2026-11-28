@@ -20,6 +20,8 @@ Writes:
   noshift.tex      what a model with no site shift would deliver (scripts/analysis/portability_reference.py)
   sick.tex         TBX11K: active TB against sick-but-non-TB images, per arm
   symptomatic.tex  programme scenario with symptomatic negatives
+  tbx11k_overlap.tex  external performance after excluding audited NIH matches
+  public_recalibration.tex  local attainment by model, site and WHO target
   rankrules.tex    sample sizes for a sensitivity assurance of 90 %, by order-statistic rule
 """
 
@@ -67,7 +69,10 @@ def pct(v: float) -> str:
 
 
 def pval(p: float) -> str:
-    return "$<$0.001" if p < 0.001 else f"{p:.3f}"
+    if 0 < p < 0.001:
+        mantissa, exponent = f"{p:.2e}".split("e")
+        return rf"${mantissa}\times10^{{{int(exponent)}}}$"
+    return f"{p:.3f}"
 
 
 def datasets_table() -> str:
@@ -168,6 +173,9 @@ def decisions_table() -> str:
         assert r["id"] == t["id"] and r["site"] == t["site"]
         train = "TBX11K" if r["id"] == "C5" else "Shenzhen"
         holm = "--" if pd.isna(t["p_holm_tv"]) else pval(t["p_holm_tv"])
+        df = "--" if pd.isna(t["df_tv"]) else f"{t['df_tv']:,.1f}"
+        paired = [float(value) for value in t["per_seed"].split()]
+        seed_range = f"[{min(paired):+.3f}, {max(paired):+.3f}]"
         v_tv = t["verdict_tv"] if pd.isna(t["p_holm_tv"]) or t["p_holm_tv"] < 0.05 else "n.s."
         fam = {"confirmatory": "exposed", "supporting": "supp.", "exploratory": "expl."}[r["family"]]
         if r["family"] == "confirmatory" and r["site"] == "tbx11k":
@@ -177,7 +185,7 @@ def decisions_table() -> str:
             f"{tex(ARM.get(r['arm_b'], r['arm_b']))} & {r['auroc_a']:.3f} & {r['auroc_b']:.3f} & "
             f"{r['diff_b_minus_a']:+.3f} [{r['diff_lower']:+.3f}, {r['diff_upper']:+.3f}] & {verdict[r['decision']]} & "
             f"{t['diff']:+.3f} [{t['lower_tv']:+.3f}, {t['upper_tv']:+.3f}] & {int(t['seeds_favour_b'])}/{int(t['seeds'])} & "
-            f"{holm} & {v_tv} \\\\"
+            f"{seed_range} & {df} & {holm} & {v_tv} \\\\"
         )
     return (
         "\\begin{table*}[t]\n\\centering\n"
@@ -186,13 +194,18 @@ def decisions_table() -> str:
         "on a site that development decisions had seen; supp.: supporting; expl.: exploratory. Pre-specified analysis (primary): seed-ensemble "
         "AUROCs, test-patient bootstrap 95\\% CI and the pre-specified verdict. Training-variance analysis "
         "(sensitivity analysis; Section~\\ref{sec:methods}): mean seed-paired difference, CI with between-seed "
-        "variance (Welch--Satterthwaite $t$), seeds favouring B and Holm $p$ over the five C1, C2 and C5 contrasts. Its verdict uses that Holm $p$ for those contrasts and the interval for the others. C1 on TBX11K: ten seed pairs. C5 arms use settings "
+        "variance, observed seed ranges, counts favouring B and Holm $p$ over the five C1, C2 and C5 contrasts. "
+        "Welch--Satterthwaite degrees of freedom (df) are shared by the intervals and two-sided "
+        "tests, with the bootstrap variance treated as fixed when calculating df. Seed ranges and "
+        "counts describe the fitted models on the same evaluation cohort. "
+        "The verdict uses the Holm $p$ for those contrasts and the interval for the others. "
+        "C1 on TBX11K: ten seed pairs. C5 arms use settings "
         "re-tuned on TBX11K validation only.}\n\\label{tab:decisions}\n"
-        "{\\resizebox{\\linewidth}{!}{\\footnotesize\\setlength{\\tabcolsep}{3pt}\\begin{tabular}{llllcccccccc}\n\\toprule\n"
-        " & & & & \\multicolumn{4}{c}{Pre-specified (ensemble)} & \\multicolumn{4}{c}{Training variance (single model)} \\\\\n"
-        "\\cmidrule(lr){5-8}\\cmidrule(lr){9-12}\n"
+        "{\\resizebox{\\linewidth}{!}{\\footnotesize\\setlength{\\tabcolsep}{3pt}\\begin{tabular}{llllcccccccccc}\n\\toprule\n"
+        " & & & & \\multicolumn{4}{c}{Pre-specified (ensemble)} & \\multicolumn{6}{c}{Training variance (single model)} \\\\\n"
+        "\\cmidrule(lr){5-8}\\cmidrule(lr){9-14}\n"
         "ID & Train $\\rightarrow$ test & Arm A & Arm B & A & B & $\\Delta$ [95\\% CI] & Verdict & "
-        "$\\Delta$ [95\\% CI] & Seeds & Holm $p$ & Verdict \\\\\n"
+        "$\\Delta$ [95\\% CI] & Seeds & Seed range & df & Holm $p$ & Verdict \\\\\n"
         "\\midrule\n" + "\n".join(lines) + "\n\\bottomrule\n\\end{tabular}}}\n\\end{table*}\n"
     )
 
@@ -211,7 +224,7 @@ def run_summary(o: pd.DataFrame, population: str) -> pd.DataFrame:
         runs=("run", "size"),
         sens=("sens", "mean"), sens_min=("sens", "min"), sens_max=("sens", "max"),
         spec=("spec", "mean"), spec_min=("spec", "min"), spec_max=("spec", "max"),
-        oracle=("oracle_spec90", "mean"), cost=("spec_cost_of_shift", "mean"),
+        oracle=("oracle_spec90", "mean"), spec_difference=("spec_cost_of_shift", "mean"),
         run_auroc=("auroc", "mean"),
         who=("who_min", "sum"), who_ci=("who_min_ci", "sum"),
         n_tb=("n_tb", "first"), n_non_tb=("n_non_tb", "first"),
@@ -230,7 +243,7 @@ def operating_table() -> str:
             f"  {tex(r['arm'])} & {SITE[r['site']]} & {r['run_auroc']:.3f} & {r['auroc']:.3f} & "
             f"{pct(r['sens'])}{mark} ({pct(r['sens_min'])}--{pct(r['sens_max'])}) & {100 * (r['sens'] - 0.9):+.0f} & "
             f"{pct(r['spec'])} ({pct(r['spec_min'])}--{pct(r['spec_max'])}) & {pct(r['oracle'])} & "
-            f"{100 * r['cost']:+.0f} & {int(r['who'])}/{int(r['runs'])} & {int(r['who_ci'])}/{int(r['runs'])} \\\\"
+            f"{100 * r['spec_difference']:+.0f} & {int(r['who'])}/{int(r['runs'])} & {int(r['who_ci'])}/{int(r['runs'])} \\\\"
         )
     return (
         "\\begin{table*}[t]\n\\centering\n"
@@ -238,7 +251,8 @@ def operating_table() -> str:
         "sensitivity on its validation split). The single run is the estimand: run AUROC, sensitivity and "
         "specificity are means over the same runs (range, \\%); the ensemble AUROC is shown for reference and is not "
         "a deployed model. Sens.\\ error: delivered minus intended sensitivity; oracle: best specificity at "
-        "90\\% sensitivity on the site's ROC; spec.\\ cost: oracle minus delivered specificity (points). "
+        "90\\% sensitivity on the site's ROC. The signed difference (points) subtracts deployed "
+        "specificity at delivered sensitivity from the 90\\%-sensitivity oracle. "
         "Runs meeting the WHO minimum (90\\%/70\\%) on the point estimate and on both exact 95\\% lower "
         "bounds. $^\\dagger$Mean sensitivity outside the range expected with no site shift (\\tableref{tab:noshift}). Montgomery and "
         "TBX11K rows come from separate training runs. Runs of an arm share seed-specific splits with other arms. The re-tuned "
@@ -246,7 +260,7 @@ def operating_table() -> str:
         "\\label{tab:operating}\n{\\resizebox{\\linewidth}{!}{\\footnotesize\\setlength{\\tabcolsep}{3pt}"
         "\\begin{tabular}{llccccccccc}\n\\toprule\n"
         " & & \\multicolumn{2}{c}{AUROC} & & & & & & \\multicolumn{2}{c}{Runs meeting} \\\\\n\\cmidrule(lr){3-4}\\cmidrule(lr){10-11}\n"
-        "Model & Site & Run & Ens. & Sensitivity & Sens.\\ error & Specificity & Oracle spec. & Spec.\\ cost & "
+        "Model & Site & Run & Ens. & Sensitivity & Sens.\\ error & Specificity & Oracle spec. & $\\Delta$ spec. & "
         "Point & Bounds \\\\\n\\midrule\n"
         + "\n".join(lines)
         + "\n\\bottomrule\n\\end{tabular}}}\n\\end{table*}\n"
@@ -583,6 +597,98 @@ def rankrules_table() -> str:
     )
 
 
+def public_recalibration_table() -> str:
+    results = read(R / "analysis" / "recalibration" / "summary.csv")
+    results = results[(results["rule"] == "q05") & (results["evaluation"] == "density")]
+    columns = ["p_triage_2014", "p_one_step_2025", "p_two_step_2025"]
+    sites = {
+        site: results.loc[(results["site"] == site) & (results["k_cases"] == k)].set_index("model")
+        for site, k in (("montgomery", 40), ("tbx11k", 80))
+    }
+    models = list(dict.fromkeys(model for site in sites.values() for model in site.index))
+    lines = []
+    for model in models:
+        cells = [tex(model)]
+        for site in sites.values():
+            if model in site.index:
+                rates = site.loc[model, columns]
+                cells.append("/".join(f"{100 * rate:.1f}" for rate in rates))
+            else:
+                cells.append("--")
+        lines.append(" & ".join(cells) + r" \\")
+    return (
+        r"""\begin{table}[htbp]
+\centering
+\caption{Joint benchmark attainment after local recalibration on Montgomery and TBX11K, using
+the 5th-percentile rule. Cells give the percentage of draws meeting both targets, averaged over
+runs, in the order 2014 triage (90/70), 2025 one-step (90/80), and 2025 two-step (90/60).
+Sensitivity is evaluated from the fitted TB score density and specificity from all local negatives.}
+\label{tab:public-recalibration}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Model & Montgomery ($k=40$) & TBX11K ($k=80$) \\
+\midrule
+"""
+        + "\n".join(lines)
+        + "\n"
+        + r"""\bottomrule
+\end{tabular}
+\end{table}
+"""
+    )
+
+
+def tbx11k_overlap_table() -> str:
+    data = read(R / "analysis" / "tbx11k_nih_overlap" / "summary.csv")
+    data = data.loc[data["population"].eq("all")]
+    full = data.loc[data["cohort"].eq("full")].set_index("arm")
+    excluded = data.loc[data["cohort"].eq("excluded")].set_index("arm")
+    removed = int((full["n_non_tb"] - excluded["n_non_tb"]).unique().item())
+    labels = {
+        "RAD-DINO (pre-specified)": r"RAD-DINO ($10^{-4}$)",
+        "RAD-DINO (retuned)": r"RAD-DINO ($10^{-5}$)",
+    }
+    rows = []
+    for arm, row in excluded.iterrows():
+        baseline = full.loc[arm]
+        targets = ("triage_2014", "one_step_2025", "two_step_2025")
+        counts = [
+            ",".join(str(int(row[f"{target}_{criterion}"])) for target in targets)
+            for criterion in ("point", "bounds")
+        ]
+        auc, spec = row["auroc"], row["spec"]
+        rows.append(
+            f"{labels.get(arm, tex(arm))} & {auc:.3f} & {auc - baseline['auroc']:+.4f} & "
+            f"{100 * spec:.1f} & {100 * (spec - baseline['spec']):+.2f} & "
+            f"[{counts[0]}]/{int(row['runs'])} & [{counts[1]}]/{int(row['runs'])}" + r" \\"
+        )
+    return (
+        r"""\begin{table}[!htbp]
+\centering
+\caption{TBX11K external evaluation after excluding """
+        + str(removed)
+        + r""" NIH ChestX-ray14 matches.
+All runs retain their source-validation thresholds. Sensitivity is identical before and after
+exclusion. Deltas are relative to the full test set. Specificity is in percent and its delta is
+in percentage points. Counts use point estimates or both 95\% lower bounds, in the
+order [2014 triage, 2025 one-step, 2025 two-step].}
+\label{tab:nih-overlap}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Model & AUROC & $\Delta$ AUROC & Spec. & $\Delta$ spec. & Point & Bounds \\
+\midrule
+"""
+        + "\n".join(rows)
+        + "\n"
+        + r"""\bottomrule
+\end{tabular}
+\end{table}
+"""
+    )
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -603,6 +709,8 @@ def main() -> None:
         ("sick", sick_table),
         ("symptomatic", symptomatic_table),
         ("rankrules", rankrules_table),
+        ("public_recalibration", public_recalibration_table),
+        ("tbx11k_overlap", tbx11k_overlap_table),
     ):
         if not only or name in only:
             (out / f"{name}.tex").write_text(fn())

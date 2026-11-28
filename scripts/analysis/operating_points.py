@@ -9,7 +9,7 @@ From saved predictions only (no retraining). Writes to OUT_DIR:
                         minimum (90/70) and optimal (95/80) triage targets are met on the point
                         estimate and on the CI lower bounds; the oracle (whole-site) specificity at
                         90 % sensitivity; and the split of the specificity shortfall into
-                        discrimination (oracle below 70 %) and threshold placement (run vs oracle).
+                        discrimination (oracle below 70 %) and a signed specificity difference.
   programme.csv         per arm x site, at 1 / 5 / 10 % prevalence: Xpert referrals per 1,000
                         screened, tests per TB case detected, cases missed per 1,000, cartridge cost
                         per case detected (US$7.97), for every single run.
@@ -301,8 +301,10 @@ def main() -> None:
 def training_variance_interval(point: float, se_patient: float, per_seed: np.ndarray) -> dict:
     """95 % interval adding between-seed variance / k to the test-patient variance.
 
-    Only the between-seed component is estimated from k - 1 degrees of freedom, so the reference
-    is a t distribution with Welch-Satterthwaite degrees of freedom.
+    Only the between-seed component is estimated from k - 1 degrees of freedom. The
+    Welch-Satterthwaite calculation treats the test-set bootstrap variance as fixed. Its
+    effective degrees of freedom can be large when between-seed variance is small.
+    Stability across training runs is described by the observed seed-paired differences.
     """
     k = len(per_seed)
     seeds = float(np.var(per_seed, ddof=1)) / k

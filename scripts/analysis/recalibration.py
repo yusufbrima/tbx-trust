@@ -1,7 +1,7 @@
 """Local threshold recalibration.
 
-A site recalibrates a deployed model (a single run, the deployed artefact; see operating_points.py) by
-collecting k locally confirmed TB cases and setting the threshold from their scores.
+A site recalibrates a deployed model (one run in operating_points.py) by collecting k locally
+confirmed TB cases and setting the threshold from their scores.
 
 Design choices, and why:
   * No finite-population artefact. v2 drew the k cases from the site's own TB images and judged
@@ -21,7 +21,8 @@ Design choices, and why:
     90 % sensitivity depends only on the rule and k, not on the model or the site. A perfectly
     discriminating model (specificity 100 %) is therefore one reference for every site.
 
-Outputs (OUT_DIR): per_run.csv; summary.csv (mean over runs, with the range over runs of p_who).
+Outputs (OUT_DIR): per_run.csv; summary.csv (means and attainment ranges over runs). The three
+WHO comparisons share the same draws. ``p_who`` retains the 2014 triage result for older plots.
 
 Usage: python scripts/analysis/recalibration.py OUT_DIR [B]
 """
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import glob
 import sys
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -37,27 +39,70 @@ import pandas as pd
 from scipy.special import expit, logit
 from scipy.stats import beta, norm
 
+from tbmxai.evaluation.threshold import WHO_TB_SPECIFICITY_TARGETS
+
 R = Path("~/tbmxai_runs").expanduser()
 
 # label -> (init family, {site: run glob})
 ARMS_BASE = {
-    "DenseNet-121, ImageNet": ("ImageNet", {"montgomery": "nlm_tb_tuned/cxr_densenet_seeds/seed*",
-                                            "tbx11k": "multisite/cxr_from_shenzhen/seed*"}),
+    "DenseNet-121, ImageNet": (
+        "ImageNet",
+        {
+            "montgomery": "nlm_tb_tuned/cxr_densenet_seeds/seed*",
+            "tbx11k": "multisite/cxr_from_shenzhen/seed*",
+        },
+    ),
     "DenseNet-121, MIMIC": ("MIMIC", {"montgomery": "transfer/nlm_densenet_mimicpt/seed*"}),
-    "DenseNet-121, MIMIC, frozen": ("MIMIC", {"montgomery": "transfer/nlm_densenet_mimicpt_frozen/seed*"}),
-    "ConvNeXt-T, ImageNet": ("ImageNet", {"montgomery": "nlm_tb_tuned/cxr_convnext_seeds/seed*",
-                                          "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-3]"}),
-    "ConvNeXt-T, MIMIC": ("MIMIC", {"montgomery": "transfer/nlm_convnext_mimicpt/seed*",
-                                    "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-3]"}),
-    "ConvNeXt-T, MIMIC, frozen": ("MIMIC", {"montgomery": "transfer/nlm_convnext_mimicpt_frozen/seed*"}),
-    "TorchXRayVision": ("Public FM", {"montgomery": "transfer/nlm_xrv/seed*",
-                                      "tbx11k": "transfer/multisite_xrv_from_shenzhen/seed*"}),
-    "TorchXRayVision, frozen": ("Public FM", {"montgomery": "transfer/nlm_xrv_frozen/seed*",
-                                              "tbx11k": "transfer/multisite_xrv_frozen_from_shenzhen/seed*"}),
-    "RAD-DINO": ("Public FM", {"montgomery": "transfer/nlm_raddino/seed*",
-                               "tbx11k": "transfer/multisite_raddino_from_shenzhen/seed*"}),
-    "RAD-DINO, frozen": ("Public FM", {"montgomery": "transfer/nlm_raddino_frozen/seed*",
-                                       "tbx11k": "transfer/multisite_raddino_frozen_from_shenzhen/seed*"}),
+    "DenseNet-121, MIMIC, frozen": (
+        "MIMIC",
+        {"montgomery": "transfer/nlm_densenet_mimicpt_frozen/seed*"},
+    ),
+    "ConvNeXt-T, ImageNet": (
+        "ImageNet",
+        {
+            "montgomery": "nlm_tb_tuned/cxr_convnext_seeds/seed*",
+            "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-3]",
+        },
+    ),
+    "ConvNeXt-T, MIMIC": (
+        "MIMIC",
+        {
+            "montgomery": "transfer/nlm_convnext_mimicpt/seed*",
+            "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-3]",
+        },
+    ),
+    "ConvNeXt-T, MIMIC, frozen": (
+        "MIMIC",
+        {"montgomery": "transfer/nlm_convnext_mimicpt_frozen/seed*"},
+    ),
+    "TorchXRayVision": (
+        "Public FM",
+        {
+            "montgomery": "transfer/nlm_xrv/seed*",
+            "tbx11k": "transfer/multisite_xrv_from_shenzhen/seed*",
+        },
+    ),
+    "TorchXRayVision, frozen": (
+        "Public FM",
+        {
+            "montgomery": "transfer/nlm_xrv_frozen/seed*",
+            "tbx11k": "transfer/multisite_xrv_frozen_from_shenzhen/seed*",
+        },
+    ),
+    "RAD-DINO": (
+        "Public FM",
+        {
+            "montgomery": "transfer/nlm_raddino/seed*",
+            "tbx11k": "transfer/multisite_raddino_from_shenzhen/seed*",
+        },
+    ),
+    "RAD-DINO, frozen": (
+        "Public FM",
+        {
+            "montgomery": "transfer/nlm_raddino_frozen/seed*",
+            "tbx11k": "transfer/multisite_raddino_frozen_from_shenzhen/seed*",
+        },
+    ),
 }
 
 
@@ -81,6 +126,7 @@ ARMS = {
 }
 KS = (10, 20, 30, 40, 60, 80, 100)
 RULES = ("q10", "q05", "cp90")
+PERCENTILES = {"q10": 0.10, "q05": 0.05}
 PREVALENCES = (0.01, 0.05, 0.10)
 
 
@@ -98,65 +144,79 @@ class TBDensity:
         return expit(rng.choice(self.x, k) + self.h * rng.standard_normal(k))
 
     def sensitivity(self, thr: float) -> float:
-        if not np.isfinite(thr):
-            return 1.0
-        t = logit(np.clip(thr, 1e-6, 1 - 1e-6))
-        return float(norm.sf((t - self.x) / self.h).mean())
+        return float(self.sensitivities(np.array([thr]))[0])
+
+    def sensitivities(self, thresholds: np.ndarray) -> np.ndarray:
+        t = logit(np.clip(thresholds, 1e-6, 1 - 1e-6))
+        rates = norm.sf((t[:, None] - self.x) / self.h).mean(axis=1)
+        return np.where(np.isfinite(thresholds), rates, 1.0)
+
+
+@cache
+def cp_rank(k: int) -> int | None:
+    """Zero-based descending score rank for a Clopper--Pearson lower bound of 90%."""
+    caught = np.arange(1, k + 1)
+    feasible = np.flatnonzero(beta.ppf(0.05, caught, k - caught + 1) >= 0.90)
+    return int(feasible[0]) if len(feasible) else None
 
 
 def threshold(scores: np.ndarray, rule: str) -> tuple[float, bool]:
     """Threshold from the k local TB scores. Returns (threshold, achievable)."""
-    if rule == "q10":
-        return float(np.quantile(scores, 0.10)), True
-    if rule == "q05":
-        return float(np.quantile(scores, 0.05)), True
-    s = np.sort(scores)[::-1]  # threshold s[j] catches j + 1 of the k cases
-    k = len(s)
-    caught = np.arange(1, k + 1)
-    lower = np.where(caught == 0, 0.0, beta.ppf(0.05, caught, k - caught + 1))
-    ok = lower >= 0.90
-    if not ok.any():
-        return -np.inf, False  # cannot certify: refer everyone
-    return float(s[int(np.argmax(ok))]), True
+    thresholds, achievable = draw_thresholds(scores[None, :], rule)
+    return float(thresholds[0]), achievable
 
 
-def summarise(se: np.ndarray, sp: np.ndarray, ach: np.ndarray) -> dict[str, float]:
-    who = (se >= 0.9) & (sp >= 0.7)
+def draw_thresholds(samples: np.ndarray, rule: str) -> tuple[np.ndarray, bool]:
+    """Apply the same rule to each row of sampled scores."""
+    if rule in PERCENTILES:
+        return np.quantile(samples, PERCENTILES[rule], axis=1), True
+    rank = cp_rank(samples.shape[1])
+    if rank is None:
+        return np.full(len(samples), -np.inf), False  # cannot certify: refer everyone
+    return np.sort(samples, axis=1)[:, -(rank + 1)], True
+
+
+def summarise(se: np.ndarray, sp: np.ndarray, achievable: bool) -> dict[str, float]:
+    meets_sensitivity = se >= 0.90
+    joint = {
+        f"p_{name}": float((meets_sensitivity & (sp >= specificity)).mean())
+        for name, specificity in WHO_TB_SPECIFICITY_TARGETS.items()
+    }
     return {
         "sens_median": float(np.median(se)),
         "sens_p10": float(np.quantile(se, 0.1)),
         "spec_median": float(np.median(sp)),
         "spec_p10": float(np.quantile(sp, 0.1)),
-        "p_sens90": float((se >= 0.9).mean()),
-        "p_who": float(who.mean()),
-        "p_achievable": float(ach.mean()),
+        "p_sens90": float(meets_sensitivity.mean()),
+        "p_who": joint["p_triage_2014"],
+        "p_achievable": float(achievable),
+        **joint,
     }
 
 
 def simulate(
     y: np.ndarray, p: np.ndarray, k: int, b: int, rng: np.random.Generator, heldout: bool
 ) -> list[dict]:
-    pos, neg = p[y == 1], p[y == 0]
+    pos, neg = p[y == 1], np.sort(p[y == 0])
     dens = TBDensity(pos)
     out = []
     for rule in RULES:
-        se, sp, ach = np.empty(b), np.empty(b), np.empty(b, bool)
-        for i in range(b):
-            if heldout:
-                idx = rng.permutation(len(pos))
-                cal, rest = pos[idx[:k]], pos[idx[k:]]
-                thr, ach[i] = threshold(cal, rule)
-                se[i] = (rest >= thr).mean()
-            else:
-                thr, ach[i] = threshold(dens.sample(k, rng), rule)
-                se[i] = dens.sensitivity(thr)
-            sp[i] = (neg < thr).mean()
+        if heldout:
+            orders = np.array([rng.permutation(len(pos)) for _ in range(b)])
+            cal, rest = pos[orders[:, :k]], pos[orders[:, k:]]
+            thr, achievable = draw_thresholds(cal, rule)
+            se = (rest >= thr[:, None]).mean(axis=1)
+        else:
+            cal = np.array([dens.sample(k, rng) for _ in range(b)])
+            thr, achievable = draw_thresholds(cal, rule)
+            se = dens.sensitivities(thr)
+        sp = np.searchsorted(neg, thr, side="left") / len(neg)
         out.append(
             {
                 "rule": rule,
                 "k_cases": k,
                 "evaluation": "held-out" if heldout else "density",
-                **summarise(se, sp, ach),
+                **summarise(se, sp, achievable),
                 **{f"patients_at_{int(q * 100)}pct": int(np.ceil(k / q)) for q in PREVALENCES},
             }
         )
@@ -204,8 +264,9 @@ def main() -> None:
     g = per_run.groupby(keys, sort=False)
     summ = g[num].mean().reset_index()
     summ["runs"] = g.size().to_numpy()
-    summ["p_who_min"] = g["p_who"].min().to_numpy()
-    summ["p_who_max"] = g["p_who"].max().to_numpy()
+    for metric in ("p_who", *(f"p_{name}" for name in WHO_TB_SPECIFICITY_TARGETS)):
+        summ[f"{metric}_min"] = g[metric].min().to_numpy()
+        summ[f"{metric}_max"] = g[metric].max().to_numpy()
     summ.to_csv(out / "summary.csv", index=False)
     show = summ[(summ["rule"] == "q05") & summ["k_cases"].isin([20, 40, 100])][
         ["site", "model", "evaluation", "k_cases", "sens_median", "spec_median", "p_sens90",

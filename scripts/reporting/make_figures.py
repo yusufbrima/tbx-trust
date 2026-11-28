@@ -1,10 +1,11 @@
-"""Figures for the paper, generated from the experiment outputs (never edited by hand).
+"""Figures for the MIDL paper, generated from the experiment outputs (never edited by hand).
 
 Usage: python scripts/reporting/make_figures.py OUT_DIR
-Writes (PDF + PNG preview): external_auroc, operating_points, val_vs_external, saliency_vs_auroc.
+Writes PDF and PNG versions of external_auroc, operating_points, val_vs_external,
+saliency_vs_auroc, recalibration (Figure 2) and recalibration_profiles (appendix).
 
-Arms with no finished seed are skipped (the foundation-model runs may still be in progress), so
-the script can be re-run at any time; the console lists what each figure contains.
+Arms with no finished seed are skipped. External AUROC reads the operating-point analysis,
+and the recalibration figures read the local recalibration analysis.
 
 Operating points use the plan's endpoint definition for every arm: the threshold that reaches
 90 % sensitivity on the source validation set (``select_threshold(method="sensitivity")``),
@@ -309,11 +310,12 @@ def legend_handles() -> list[Line2D]:
     return h
 
 
-def row_axis(ax: plt.Axes, show_labels: bool) -> None:
-    ax.set_ylim(len(ARMS) - 0.5, -0.5)
-    ax.set_yticks(range(len(ARMS)), [a.label for a in ARMS])
+def row_axis(ax: plt.Axes, show_labels: bool, labels: list[str] | None = None) -> None:
+    labels = labels if labels is not None else [a.label for a in ARMS]
+    ax.set_ylim(len(labels) - 0.5, -0.5)
+    ax.set_yticks(range(len(labels)), labels)
     ax.tick_params(axis="y", length=0, labelleft=show_labels)
-    for i in range(len(ARMS)):
+    for i in range(len(labels)):
         ax.axhline(i, color=GRID, lw=0.5, zorder=0)
     for b in (2.5, 5.5):  # DenseNet | ConvNeXt | public FMs
         ax.axhline(b, color=MUTED, lw=0.5, zorder=0)
@@ -329,22 +331,41 @@ def dot_row(ax: plt.Axes, d: pd.DataFrame, col: str) -> None:
         ax.scatter([g[col].mean()], [row], **marker_kw(init, frozen, 34))
 
 
-def fig_external_auroc(df: pd.DataFrame, out: Path) -> None:
-    panels = [p for p in PANELS if (df["panel"] == p).any()]
-    fig, axes = plt.subplots(1, len(panels), figsize=(WIDTH, 3.0), sharey=True)
-    for j, (ax, p) in enumerate(zip(np.atleast_1d(axes), panels, strict=True)):
-        row_axis(ax, j == 0)
+def fig_external_auroc(out: Path) -> None:
+    original = pd.read_csv(R / "analysis/operating_points/operating_points.csv")
+    original = original.loc[(original["unit"] == "run") & (original["population"] == "all")]
+    original = original.assign(
+        panel=original["site"].map({site: k for k, (_, site) in PANELS.items()})
+    )
+    df = original
+    df["arm"] = df["arm"].str.removesuffix(" [TBX11K-trained]")
+    df["arm"] = df["arm"].replace({"RAD-DINO (pre-specified)": "RAD-DINO"})
+    labels = [a.label for a in ARMS] + ["RAD-DINO (retuned)"]
+    inits = {a.label: a.init for a in ARMS} | {"RAD-DINO (retuned)": "Public CXR FM"}
+    df["row"] = df["arm"].map({name: row for row, name in enumerate(labels)})
+    df["init"] = df["arm"].map(inits)
+    df["frozen"] = df["arm"].str.endswith(", frozen")
+    labels[labels.index("RAD-DINO")] = r"RAD-DINO ($10^{-4}$)"
+    labels[-1] = r"RAD-DINO ($10^{-5}$)"
+
+    titles = {k: title for k, (title, _) in PANELS.items()}
+    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 3.15), sharey=True)
+    fig.subplots_adjust(wspace=0.17, bottom=0.20)
+    for j, (p, title) in enumerate(titles.items()):
+        ax = axes.flat[j]
+        row_axis(ax, j == 0, labels)
         ax.axvline(0.5, color=MUTED, lw=0.6, ls=(0, (2, 2)), zorder=1)
         dot_row(ax, df[df["panel"] == p], "auroc")
         ax.set_xlim(0.45, 1.0)
-        ax.set_title(PANELS[p][0])
-        ax.set_xlabel("External AUROC")
+        ax.set_xticks([0.5, 0.7, 0.9])
+        ax.set_title(title)
+    fig.supxlabel("External AUROC", x=0.56, y=0.065)
     fig.legend(
         handles=legend_handles(),
-        loc="upper center",
+        loc="lower center",
         ncol=4,
         frameon=False,
-        bbox_to_anchor=(0.6, 0.0),
+        bbox_to_anchor=(0.56, 0.0),
     )
     save(fig, out / "external_auroc")
 
@@ -380,27 +401,19 @@ def fig_operating_points(df: pd.DataFrame, out: Path) -> None:
 
 
 def fig_val_vs_external(df: pd.DataFrame, out: Path) -> None:
-    panels = [p for p in ("sz_mont", "sz_tbx", "tbx_sz") if (df["panel"] == p).any()]
-    fig, axes = plt.subplots(1, len(panels), figsize=(WIDTH, 2.4))
-    for ax, p in zip(np.atleast_1d(axes), panels, strict=True):
+    titles = {k: title for k, (title, _) in PANELS.items()}
+    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 2.65))
+    for j, (p, title) in enumerate(titles.items()):
+        ax = axes.flat[j]
         d = df[df["panel"] == p]
         for (init, frozen), g in d.groupby(["init", "frozen"]):
             ax.scatter(g["val_auroc"], g["auroc"], **marker_kw(init, frozen, 16))
         rho = spearmanr(d["val_auroc"], d["auroc"]).statistic
-        ax.text(
-            0.04,
-            0.96,
-            f"Spearman $\\rho$ = {rho:.2f}\n{len(d)} seed runs",
-            transform=ax.transAxes,
-            va="top",
-            fontsize=7,
-            color=MUTED,
-        )
-        ax.set_title(PANELS[p][0])
+        ax.set_title(f"{title}\nSpearman $\\rho$ = {rho:.2f} ({len(d)} runs)", fontsize=7.5)
         ax.set_xlabel("Source validation AUROC")
         ax.grid(color=GRID, lw=0.5)
         ax.set_axisbelow(True)
-    np.atleast_1d(axes)[0].set_ylabel("External AUROC")
+    axes[0].set_ylabel("External AUROC")
     fig.legend(
         handles=legend_handles(),
         loc="lower center",
@@ -498,79 +511,160 @@ def fig_saliency(out: Path) -> None:
     save(fig, out / "saliency_vs_auroc")
 
 
-def fig_recalibration(out: Path) -> None:
-    """P(meets the WHO minimum) after local recalibration, by confirmed local TB cases.
+def public_recalibration_curves() -> pd.DataFrame:
+    data = pd.read_csv(R / "analysis/recalibration/summary.csv")
+    return data.loc[(data["rule"] == "q05") & (data["evaluation"] == "density")]
 
-    recalibration: threshold at the 5th percentile of the k local TB scores (intended
-    sensitivity 95 %); population sensitivity from the site's TB score density, specificity on all
-    the site's non-TB images; single runs (the deployed artefact), averaged.
-    """
-    f = R / "analysis" / "recalibration" / "summary.csv"
-    if not f.exists():
-        print("skip recalibration figure: run scripts/analysis/recalibration.py first")
-        return
-    d = pd.read_csv(f)
-    d = d[(d["rule"] == "q05") & (d["evaluation"] == "density")]
-    fam = {"ImageNet": "ImageNet", "MIMIC": "MIMIC-CXR", "Public FM": "Public CXR FM"}
-    show = [
-        "ConvNeXt-T, ImageNet",
-        "ConvNeXt-T, MIMIC",
-        "TorchXRayVision",
-        "RAD-DINO",
-        "RAD-DINO, frozen",
-        "RAD-DINO, retuned",
+
+def fig_recalibration(out: Path) -> None:
+    """Joint attainment by site and WHO reference, with an ideal comparison in each panel."""
+    public = public_recalibration_curves()
+    reference = public.loc[public["site"] == "any"].sort_values("k_cases")
+    endpoints = {
+        "p_triage_2014": "2014 triage (90/70)",
+        "p_one_step_2025": "2025 one-step (90/80)",
+        "p_two_step_2025": "2025 two-step (90/60)",
+    }
+    highlighted = {
+        "ConvNeXt-T, MIMIC": ("ConvNeXt, MIMIC", INIT_COLOR["MIMIC-CXR"], "-"),
+        "RAD-DINO": (r"RAD-DINO ($10^{-4}$)", "#1b8a65", "-"),
+        "RAD-DINO, frozen": ("RAD-DINO (frozen)", "#1b8a65", "--"),
+        "RAD-DINO, retuned": (r"RAD-DINO ($10^{-5}$)", "#255136", "-."),
+    }
+    fig, axes = plt.subplots(2, 3, figsize=(WIDTH, 3.4), sharey=True)
+    fig.subplots_adjust(left=0.17, right=0.99, top=0.92, bottom=0.24, wspace=0.16, hspace=0.40)
+    for i, (site, title, ticks) in enumerate(
+        (("montgomery", "Montgomery", [10, 20, 30, 40]), ("tbx11k", "TBX11K", [10, 40, 80, 100]))
+    ):
+        models = public.loc[public["site"] == site]
+        ideal = reference.loc[reference["k_cases"] <= ticks[-1]]
+        axes[i, 0].set_ylabel(title)
+        for j, (endpoint, heading) in enumerate(endpoints.items()):
+            ax = axes[i, j]
+            for model, group in models.groupby("model", sort=False):
+                label, color, ls = highlighted.get(model, ("", "#c2c1bd", "-"))
+                group = group.sort_values("k_cases")
+                ax.plot(
+                    group["k_cases"],
+                    group[endpoint],
+                    color=color,
+                    ls=ls,
+                    lw=1.15 if label else 0.65,
+                    marker="o" if label else None,
+                    ms=2.3,
+                    zorder=3 if label else 1,
+                )
+            ax.plot(ideal["k_cases"], ideal[endpoint], color=MUTED, ls=":", lw=1.05)
+            if i == 0:
+                ax.set_title(heading)
+            ax.set_xticks(ticks)
+            ax.set_ylim(-0.025, 1.025)
+            ax.set_yticks([0, 0.5, 1])
+            ax.grid(axis="y", color=GRID, lw=0.5)
+            ax.set_axisbelow(True)
+    fig.supylabel("Fraction of draws meeting both targets", x=0.025, y=0.59, fontsize=7.5)
+    fig.supxlabel("Local TB-positive cases used to set the threshold", x=0.57, y=0.13, fontsize=7.5)
+    handles = [
+        Line2D([], [], color=color, ls=ls, label=label) for label, color, ls in highlighted.values()
     ]
-    ref = d[d["model"] == "Perfect discrimination (reference)"]
-    fig, axes = plt.subplots(
-        1, 2, figsize=(WIDTH, 2.5), sharey=True, gridspec_kw={"width_ratios": [1, 1.6]}
-    )
-    for ax, site in zip(axes, ("montgomery", "tbx11k"), strict=True):
-        ends: list[list] = []
-        kmax = 40 if site == "montgomery" else 100
-        ref_s = ref[ref["k_cases"] <= kmax]
-        ax.plot(
-            ref_s["k_cases"],
-            ref_s["p_who"],
-            color=MUTED,
-            lw=1,
-            ls=(0, (1, 2)),
-            label="perfect discrimination",
-        )
-        for m in show:
-            g = d[(d["site"] == site) & (d["model"] == m)].sort_values("k_cases")
-            if g.empty:
-                continue
-            c = INIT_COLOR[fam[g["family"].iloc[0]]]
-            ls = (0, (4, 2)) if "frozen" in m else ((0, (1, 1)) if "retuned" in m else "-")
-            ax.plot(g["k_cases"], g["p_who"], color=c, lw=1.4, ls=ls, marker="o", ms=3, label=m)
-            ends.append([float(g["p_who"].iloc[-1]), m])
-        ends.sort()
-        for i in range(1, len(ends)):  # keep end labels at least 0.06 apart
-            ends[i][0] = max(ends[i][0], ends[i - 1][0] + 0.06)
-        ends.append([float(ref_s["p_who"].iloc[-1]) + 0.03, "perfect discrimination"])
-        for y, m in ends:
-            ax.annotate(
-                m,
-                (kmax, y),
-                xytext=(6, 0),
-                textcoords="offset points",
-                fontsize=5.5,
-                color=MUTED,
-                va="center",
-            )
-        ax.set_title(SITE_TITLE[site], loc="left")
-        ax.set_xticks([10, 20, 30, 40] if site == "montgomery" else [10, 20, 40, 60, 80, 100])
-        ax.set_xlim(8, kmax * 1.45)
-        ax.set_ylim(-0.02, 1.02)
-        ax.grid(color=GRID, lw=0.5)
-        ax.set_axisbelow(True)
-    axes[0].set_ylabel("P(meets WHO minimum)")
-    fig.supxlabel(
-        "Confirmed local TB cases used to set the threshold (consecutive patients at 5% = 20x)",
-        fontsize=7.5,
-        y=-0.05,
-    )
+    handles += [
+        Line2D([], [], color=MUTED, ls=":", label="Perfect discrimination"),
+        Line2D([], [], color="#c2c1bd", label="Other configurations"),
+    ]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=6.7)
     save(fig, out / "recalibration")
+
+
+def fig_recalibration_profiles(out: Path) -> None:
+    """Appendix profiles for every model, site and joint reference."""
+    public = public_recalibration_curves()
+    endpoints = {
+        "p_triage_2014": "2014 triage\n90/70",
+        "p_one_step_2025": "2025 one-step\n90/80",
+        "p_two_step_2025": "2025 two-step\n90/60",
+    }
+    # Distinguish architectures and training modes even when printed in greyscale.
+    model_styles = {
+        "DenseNet-121, ImageNet": ("DenseNet, ImageNet", "#2a78d6", "^", "-"),
+        "DenseNet-121, MIMIC": ("DenseNet, MIMIC", "#a7471a", "^", "-"),
+        "DenseNet-121, MIMIC, frozen": ("DenseNet, MIMIC (F)", "#a7471a", "^", "--"),
+        "ConvNeXt-T, ImageNet": ("ConvNeXt, ImageNet", "#2a78d6", "s", "-"),
+        "ConvNeXt-T, MIMIC": ("ConvNeXt, MIMIC", "#e5732a", "s", "-"),
+        "ConvNeXt-T, MIMIC, frozen": ("ConvNeXt, MIMIC (F)", "#e5732a", "s", "--"),
+        "TorchXRayVision": ("TorchXRayVision", "#75539c", "P", "-"),
+        "TorchXRayVision, frozen": ("TorchXRayVision (F)", "#75539c", "P", "--"),
+        "RAD-DINO": (r"RAD-DINO ($10^{-4}$)", "#007f67", "o", "-"),
+        "RAD-DINO, frozen": ("RAD-DINO (F)", "#007f67", "o", "--"),
+        "RAD-DINO, retuned": (r"RAD-DINO ($10^{-5}$)", "#255136", "D", "-"),
+    }
+
+    fig = plt.figure(figsize=(WIDTH, 4.7))
+    public_grid = fig.add_gridspec(
+        3, 2, left=0.16, right=0.99, top=0.95, bottom=0.24, hspace=0.24, wspace=0.13
+    )
+    for j, (site, title, ticks) in enumerate(
+        (
+            ("montgomery", "Montgomery", [10, 20, 30, 40]),
+            ("tbx11k", "TBX11K", [10, 20, 40, 60, 80, 100]),
+        )
+    ):
+        site_data = public.loc[public["site"] == site]
+        n_models = site_data["model"].nunique()
+        for i, (endpoint, label) in enumerate(endpoints.items()):
+            ax = fig.add_subplot(public_grid[i, j])
+            zero = 0
+            for model, group in site_data.groupby("model", sort=False):
+                _, color, marker, linestyle = model_styles[model]
+                data = group.sort_values("k_cases")
+                ax.plot(
+                    data["k_cases"],
+                    data[endpoint],
+                    color=color,
+                    marker=marker,
+                    ls=linestyle,
+                    lw=0.95,
+                    ms=2.8,
+                    markerfacecolor="white" if linestyle == "--" else color,
+                )
+                zero += int(data[endpoint].eq(0).all())
+            if zero:
+                ax.text(
+                    0.02,
+                    0.96,
+                    f"{zero} models at 0% throughout",
+                    transform=ax.transAxes,
+                    ha="left",
+                    va="top",
+                    color=MUTED,
+                    fontsize=6.1,
+                )
+            if i == 0:
+                ax.set_title(f"{title} ({n_models} models)", loc="left")
+            if j == 0:
+                ax.set_ylabel(label)
+            ax.set_ylim(-0.03, 1.03)
+            ax.set_yticks([0, 0.5, 1])
+            ax.tick_params(labelleft=j == 0, labelbottom=i == len(endpoints) - 1)
+            ax.set_xticks(ticks)
+            ax.grid(axis="y", color=GRID, lw=0.5)
+            ax.set_axisbelow(True)
+
+    fig.supxlabel("Local TB-positive cases used to set the threshold", y=0.16, x=0.57)
+    handles = [
+        Line2D(
+            [],
+            [],
+            color=color,
+            marker=marker,
+            ls=linestyle,
+            label=label,
+            markerfacecolor="white" if linestyle == "--" else color,
+            markersize=3.3,
+        )
+        for label, color, marker, linestyle in model_styles.values()
+    ]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=6.8)
+    save(fig, out / "recalibration_profiles")
 
 
 SITE_TITLE = {
@@ -597,11 +691,12 @@ def main() -> None:
         spec=("spec", "mean"),
     )
     print(summary.round(3).to_string())
-    fig_external_auroc(df, out)
+    fig_external_auroc(out)
     fig_operating_points(df, out)
     fig_val_vs_external(df, out)
     fig_saliency(out)
     fig_recalibration(out)
+    fig_recalibration_profiles(out)
     print("wrote", sorted(p.name for p in out.glob("*.pdf")))
 
 

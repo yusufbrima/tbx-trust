@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 from sklearn.metrics import roc_curve
 
+WHO_TB_SPECIFICITY_TARGETS = {"triage_2014": 0.70, "one_step_2025": 0.80, "two_step_2025": 0.60}
+
 
 def select_threshold(
     y_true: np.ndarray,

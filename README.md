@@ -1,9 +1,6 @@
-# An Empirical Investigation of the Trustworthiness of Tuberculosis Chest Radiograph AI Across Unseen Sites
+# An Empirical Investigation of the Robustness and Generalisation as Foundations for Trustworthy AI for Tuberculosis Diagnosis Using Chest X-rays Across Multiple Data Sources
 
-Code, configurations and analysis scripts for the preprint by Yusuf Brima (Osnabrück University).
-The manuscript itself is not part of this repository.
-Everything in the paper's tables and figures is regenerated from the public (or credentialed) raw data
-by the scripts below. No patient-level data are included in this repository.
+Code, configurations and analysis scripts for our work.
 
 The paper separates three properties of TB chest radiograph models at sites they have not seen:
 **discrimination** (external AUROC), **decision portability** (whether a threshold fixed on the source
@@ -69,9 +66,12 @@ runs one in a detached tmux session with a log file. Run one GPU job at a time.
 | Paper | Script |
 |---|---|
 | Table 2 (pre-specified contrasts, training-variance analysis) | `scripts/analysis/compare_arms.py`, `operating_points.py` |
-| Table 3, operating-point, subset, programme and TBX11K-class tables | `scripts/analysis/operating_points.py` → `scripts/reporting/make_tables.py` |
+| External sensitivity, specificity and attainment at fixed thresholds (Section 3.2) | `scripts/analysis/operating_points.py`, `portability_reference.py` → `scripts/reporting/who_targets.py` |
+| Detailed operating points, subsets, programme and TBX11K-class tables | `scripts/analysis/operating_points.py` → `scripts/reporting/make_tables.py` |
+| TBX11K sensitivity analysis excluding NIH matches | `scripts/analysis/check_nih_overlap.py` → `scripts/analysis/tbx11k_nih_overlap.py` → `scripts/reporting/make_tables.py` |
 | No-shift reference, shared-split shift, symptomatic scenario, rank rules | `scripts/analysis/portability_reference.py` → `scripts/reporting/make_tables.py` |
-| Figure 2, recalibration checks | `scripts/analysis/recalibration.py`, `recalibration_checks.py` |
+| Figure 2, appendix recalibration figure and model-level attainment table | `scripts/analysis/recalibration.py` → `scripts/reporting/make_figures.py`, `make_tables.py` |
+| Recalibration simulation checks | `scripts/analysis/recalibration_checks.py` |
 | MIMIC TB site, one film per patient | `scripts/analysis/mimic_tb_site.py`, `mimic_tb_patient.py` |
 | Naija-CXR flag rates | `scripts/analysis/naija_site.py` |
 | Saliency: lung masks, lesion boxes, overlays | `scripts/analysis/saliency_lungs.py`, `saliency_boxes.py`, `scripts/reporting/saliency_overlays.py` |
@@ -79,16 +79,57 @@ runs one in a detached tmux session with a log file. Run one GPU job at a time.
 | Figures | `scripts/reporting/make_figures.py` (writes PDFs into the directory you pass) |
 
 Each analysis script takes its output folder as `OUT_DIR`. The reporting scripts read from
-`~/tbmxai_runs/analysis/`: `comparisons/` (`compare_arms.py`), `operating_points/`, `recalibration/`,
-`mimic_tb_patient/`, `saliency_boxes/` and the saliency-lung folders named in `make_figures.py`.
+`~/tbmxai_runs/analysis/`: `comparisons/` (`compare_arms.py`), `operating_points/`,
+`portability_reference/`, `recalibration/`, `mimic_tb_patient/`, `saliency_boxes/` and the
+saliency-lung folders named in `make_figures.py`.
+
+From the saved model predictions, regenerate the fixed-threshold summary and recalibration outputs
+with the following commands. The portability reference reads the shared-split summary. The figure
+command also reads the saliency analysis outputs.
+
+```bash
+analysis_dir="$HOME/tbmxai_runs/analysis"
+uv run python scripts/analysis/operating_points.py "$analysis_dir/operating_points"
+uv run python scripts/analysis/shared_split.py "$analysis_dir/shared_split"
+uv run python scripts/analysis/portability_reference.py "$analysis_dir/portability_reference"
+uv run python scripts/analysis/recalibration.py "$analysis_dir/recalibration"
+uv run python scripts/reporting/who_targets.py tables
+uv run python scripts/reporting/make_tables.py tables public_recalibration
+uv run python scripts/reporting/make_figures.py figures
+```
+
+`figures/recalibration.pdf` is Figure 2. It shows Montgomery and TBX11K alongside a perfect-discrimination
+reference. `figures/recalibration_profiles.pdf` shows every model configuration in the appendix.
+
+| WHO benchmark | Minimum sensitivity | Minimum specificity |
+|---|---:|---:|
+| 2014 triage | 90% | 70% |
+| 2025 high-accuracy, one-step screening | 90% | 80% |
+| 2025 high-sensitivity test in a two-step approach | 90% | 60% |
+
+The two-step benchmark applies to the high-sensitivity test within the strategy. [WHO 2025 target product profiles](https://www.who.int/publications/i/item/9789240113572)
+
+To reproduce the overlap check, use the built TBX11K dataset and the NIH ChestX-ray14 images in
+`~/data/nih_cxr14/images/` with `Data_Entry_2017_v2020.csv` in `~/data/nih_cxr14/raw/`.
+The second command applies the existing source-validation thresholds to the full and filtered test
+cohorts. The CSV output includes counts for all three WHO benchmarks.
+
+```bash
+analysis_dir="$HOME/tbmxai_runs/analysis"
+uv run python scripts/analysis/check_nih_overlap.py "$HOME/data/nih_cxr14" \
+    "$analysis_dir/nih_audit" "$HOME/data/tbmxai/tbx11k"
+uv run python scripts/analysis/tbx11k_nih_overlap.py "$analysis_dir/tbx11k_nih_overlap" \
+    "$analysis_dir/nih_audit/duplicates.csv"
+uv run python scripts/reporting/make_tables.py tables tbx11k_overlap
+```
 
 ## Notes
 
-- Seeds, thresholds and calibration are fitted on source data only; test sites are never used for any
-  choice. Thresholds reach 90 % sensitivity on each run's source validation split.
-- AI assistance: Claude (Anthropic), through Claude Code, assisted with writing and running analysis
-  code and with drafting the manuscript; see the paper's statement on the use of AI tools.
+- The portability analysis sets each run's threshold at 90% sensitivity on its source validation split
+  and applies that threshold unchanged to the external site. The recalibration simulation uses
+  locally confirmed TB cases to reset the threshold and estimates attainment for all three benchmarks
+  from the same draws. In the recalibration CSVs, `p_who` is the 2014 triage result.
 
 ## License
 
-Apache License 2.0 (`LICENSE`). If you use this code, please cite the preprint.
+Apache License 2.0 (`LICENSE`). If you use this code, please cite the paper.
