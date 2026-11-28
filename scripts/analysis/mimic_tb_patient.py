@@ -184,6 +184,21 @@ def auc(y: np.ndarray, p: np.ndarray) -> float:
     return float(roc_auc_score(y, p)) if len(np.unique(y)) == 2 else np.nan
 
 
+def stratified_auroc(y: np.ndarray, scores: np.ndarray) -> tuple[float, float, float]:
+    """Bootstrap one film per patient, with the ensemble held fixed."""
+    rng = np.random.default_rng(0)
+    pos, neg = scores[y == 1], scores[y == 0]
+    if not len(pos) or not len(neg):
+        return np.nan, np.nan, np.nan
+    labels = np.r_[np.ones(len(pos), dtype=int), np.zeros(len(neg), dtype=int)]
+    boot = [
+        roc_auc_score(labels, np.r_[rng.choice(pos, len(pos)), rng.choice(neg, len(neg))])
+        for _ in range(2000)
+    ]
+    lo, hi = np.quantile(boot, [0.025, 0.975])
+    return auc(y, scores), float(lo), float(hi)
+
+
 def evaluate(films: pd.DataFrame, best: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     rows, finding_rows, ens = [], [], []
     for arm, pattern in ARMS.items():
@@ -229,26 +244,25 @@ def evaluate(films: pd.DataFrame, best: str) -> tuple[pd.DataFrame, pd.DataFrame
                 )
         if probs:
             pe = np.mean(probs, axis=0)
-            m = ((films["set"] == "pos") & films["pulmonary"]) | (films["set"] == "neg")
-            y = films.loc[m, "y"].to_numpy()
-            rng = np.random.default_rng(0)
-            idx_pos, idx_neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
-            boots = [
-                auc(y[t], pe[m][t])
-                for t in (
-                    np.concatenate(
-                        [rng.choice(idx_pos, len(idx_pos)), rng.choice(idx_neg, len(idx_neg))]
-                    )
-                    for _ in range(2000)
-                )
-            ]
+            pulmonary = (films["set"] == "pos") & films["pulmonary"]
+            all_controls = pulmonary | (films["set"] == "neg")
+            afb_controls = pulmonary | (films["set"] == "ruleout")
+            overall, lo, hi = stratified_auroc(
+                films.loc[all_controls, "y"].to_numpy(), pe[all_controls]
+            )
+            afb, lo_afb, hi_afb = stratified_auroc(
+                films.loc[afb_controls, "y"].to_numpy(), pe[afb_controls]
+            )
             ens.append(
                 {
                     "arm": arm,
                     "seeds": len(probs),
-                    "auroc_ens_pulm_neg": auc(y, pe[m]),
-                    "lo": float(np.quantile(boots, 0.025)),
-                    "hi": float(np.quantile(boots, 0.975)),
+                    "auroc_ens_pulm_neg": overall,
+                    "lo": lo,
+                    "hi": hi,
+                    "auroc_ens_pulm_ruleout": afb,
+                    "lo_ruleout": lo_afb,
+                    "hi_ruleout": hi_afb,
                 }
             )
     return pd.DataFrame(rows), pd.DataFrame(finding_rows), pd.DataFrame(ens)
@@ -276,6 +290,9 @@ def main() -> None:
         "auroc_ens_pulm_neg",
         "lo",
         "hi",
+        "auroc_ens_pulm_ruleout",
+        "lo_ruleout",
+        "hi_ruleout",
         "auroc_pulm_neg_mean",
         "auroc_pulm_ruleout_mean",
         "sens_pulm_mean",

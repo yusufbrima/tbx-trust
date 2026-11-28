@@ -14,6 +14,7 @@ Writes:
   subsets.tex      adults-only Montgomery and active-TB-only TBX11K operating points
   pretraining.tex  MIMIC CheXpert pretraining: validation AUROC per finding, both backbones
   mimic.tex        MIMIC TB site per patient (scripts/analysis/mimic_tb_patient.py)
+  mimic_discrimination.tex  comparable MIMIC ensemble AUROCs for both control cohorts
   lesions.tex      lesion-level Grad-CAM against TBX11K boxes (scripts/analysis/saliency_boxes.py)
   shared.tex       shared-split ensembles on the internal and external test sets
   recalchecks.tex  checks on the threshold recalibration simulation
@@ -385,6 +386,40 @@ def pretraining_table() -> str:
     )
 
 
+def mimic_ensemble_interval(r: pd.Series, *, ruleout: bool = False) -> str:
+    control = "ruleout" if ruleout else "neg"
+    suffix = "_ruleout" if ruleout else ""
+    return f"{r[f'auroc_ens_pulm_{control}']:.3f} [{r['lo' + suffix]:.2f}, {r['hi' + suffix]:.2f}]"
+
+
+def mimic_discrimination_table() -> str:
+    m = R / "analysis" / "mimic_tb_patient"
+    s = pd.read_csv(m / "summary.csv")
+    info = json.loads((m / "cohort.json").read_text())
+    lines = []
+    for _, r in s.sort_values(["leaky", "arm"]).iterrows():
+        dag = r"$^\dagger$" if r["leaky"] else ""
+        name = r["arm"].replace(" (tuned)", "").replace(", MIMIC-pretrained", ", MIMIC")
+        lines.append(
+            f"{tex(name)}{dag} & {mimic_ensemble_interval(r)} & "
+            f"{mimic_ensemble_interval(r, ruleout=True)}" + r" \\"
+        )
+    return (
+        "\\begin{table}[!htbp]\n\\centering\n"
+        f"\\caption{{MIMIC ensemble AUROC (stratified bootstrap 95\\% CI). The same seed ensemble "
+        f"and {info['tb_patients_pulmonary']} pulmonary TB cases are used for both comparisons, "
+        f"against {info['negative_patients']:,} TB-negative patients or "
+        f"{info['ruleout_patients']} AFB-tested controls with no \\emph{{M.~tuberculosis}} isolated. "
+        "Each comparison uses one film per patient and 2,000 resamples with the fitted models "
+        "held fixed. A dagger marks public encoders with prior MIMIC-CXR exposure.}\n"
+        "\\label{tab:mimic}\n"
+        "\\setlength{\\tabcolsep}{4pt}\n\\begin{tabular}{@{}lcc@{}}\n\\toprule\n"
+        "Model & All controls & AFB-tested controls \\\\\n\\midrule\n"
+        + "\n".join(lines)
+        + "\n\\bottomrule\n\\end{tabular}\n\\end{table}\n"
+    )
+
+
 def mimic_table() -> str:
     m = R / "analysis" / "mimic_tb_patient"
     s = pd.read_csv(m / "summary.csv")
@@ -396,8 +431,8 @@ def mimic_table() -> str:
         return f"{pct(r[k + '_mean'])} ({pct(r[k + '_min'])}--{pct(r[k + '_max'])})"
 
     lines = [
-        f"  {tex(r['arm'])}{'$^\\dagger$' if r['leaky'] else ''} & {r['auroc_ens_pulm_neg']:.3f} "
-        f"[{r['lo']:.2f}, {r['hi']:.2f}] & {r['auroc_pulm_ruleout_mean']:.3f} & {rng(r, 'sens_pulm')} & "
+        f"  {tex(r['arm'])}{'$^\\dagger$' if r['leaky'] else ''} & {mimic_ensemble_interval(r)} & "
+        f"{mimic_ensemble_interval(r, ruleout=True)} & {rng(r, 'sens_pulm')} & "
         f"{rng(r, 'flag_neg')} & {rng(r, 'flag_ruleout')} & {pct(nofind[r['arm']])} \\\\"
         for _, r in s.sort_values(["leaky", "arm"]).iterrows()
     ]
@@ -407,8 +442,9 @@ def mimic_table() -> str:
         f"(first episode film, no later than 7 days after treatment start in the {info['tb_patients_with_treatment_start']} of "
         f"{info['tb_patients_with_eligible_film']} TB patients with a recorded start) against {info['negative_patients']:,} patients "
         f"without TB, and {info['ruleout_patients']} AFB-tested patients with no \\emph{{M.~tuberculosis}} isolated (they may include "
-        "other mycobacteria; ethambutol, used to date treatment, is also given for other mycobacteria). AUROC: seed ensemble with a stratified bootstrap 95\\% CI; rule-out: mean single-run AUROC "
-        "against the rule-out patients. Rates (\\%): single runs at their own plan threshold, mean (range over "
+        "other mycobacteria; ethambutol, used to date treatment, is also given for other mycobacteria). "
+        "Both AUROCs use the same seed ensemble with stratified bootstrap 95\\% CIs. "
+        "Rates (\\%): single runs at their own plan threshold, mean (range over "
         "seeds). No finding: share flagged among negative films the report labels as showing no finding. "
         "$^\\dagger$Pretrained on MIMIC-CXR, which includes these patients (not leakage-free).}\n"
         "\\label{tab:mimic}\n{\\resizebox{\\linewidth}{!}{\\footnotesize\\setlength{\\tabcolsep}{3pt}"
@@ -702,6 +738,7 @@ def main() -> None:
         ("subsets", subsets_table),
         ("pretraining", pretraining_table),
         ("mimic", mimic_table),
+        ("mimic_discrimination", mimic_discrimination_table),
         ("lesions", saliency_boxes_table),
         ("shared", shared_table),
         ("recalchecks", recalchecks_table),
