@@ -84,10 +84,19 @@ ARMS = {
         "tbx11k": "transfer/raddino_lr/multisite_*/seed*",
     },
     # trained on TBX11K
-    "DenseNet-121, ImageNet [TBX11K-trained]": {"shenzhen": "multisite/cxr_from_tbx11k/seed*"},
+    "DenseNet-121, ImageNet [TBX11K-trained]": {
+        "shenzhen": "multisite/cxr_from_tbx11k/seed*",
+        "montgomery": "multisite/cxr_from_tbx11k/seed*",
+    },
     # ConvNeXt-T TBX11K-trained arms: TBX11K-only re-tune (settings selected on TBX11K validation)
-    "ConvNeXt-T, ImageNet [TBX11K-trained]": {"shenzhen": "multisite_retuned/imagenet/seed*"},
-    "ConvNeXt-T, MIMIC [TBX11K-trained]": {"shenzhen": "multisite_retuned/mimic/seed*"},
+    "ConvNeXt-T, ImageNet [TBX11K-trained]": {
+        "shenzhen": "multisite_retuned/imagenet/seed*",
+        "montgomery": "multisite_retuned/imagenet/seed*",
+    },
+    "ConvNeXt-T, MIMIC [TBX11K-trained]": {
+        "shenzhen": "multisite_retuned/mimic/seed*",
+        "montgomery": "multisite_retuned/mimic/seed*",
+    },
 }
 
 

@@ -1,4 +1,4 @@
-# An Empirical Investigation of the Robustness and Generalisation as Foundations for Trustworthy AI for Tuberculosis Diagnosis Using Chest X-rays Across Multiple Data Sources
+# Threshold Portability and Local Recalibration of Chest Radiograph Models for Tuberculosis Screening and Triage
 
 Code, configurations and analysis scripts for our work.
 
@@ -72,8 +72,9 @@ runs one in a detached tmux session with a log file. Run one GPU job at a time.
 | No-shift reference, shared-split shift, symptomatic scenario, rank rules | `scripts/analysis/portability_reference.py` → `scripts/reporting/make_tables.py` |
 | Figure 2, appendix recalibration figure and model-level attainment table | `scripts/analysis/recalibration.py` → `scripts/reporting/make_figures.py`, `make_tables.py` |
 | Recalibration simulation checks | `scripts/analysis/recalibration_checks.py` |
+| Active-lesion recalibration against all and sick non-TB controls | `scripts/analysis/recalibration_case_mix.py` → `scripts/reporting/make_tables.py` |
 | MIMIC TB site, one film per patient | `scripts/analysis/mimic_tb_site.py`, `mimic_tb_patient.py` |
-| Naija-CXR flag rates | `scripts/analysis/naija_site.py` |
+| Naija-CXR flag rates and per-seed counts | `scripts/analysis/naija_site.py` → `scripts/reporting/make_tables.py` |
 | Saliency: lung masks, lesion boxes, overlays | `scripts/analysis/saliency_lungs.py`, `saliency_boxes.py`, `scripts/reporting/saliency_overlays.py` |
 | Shared-split sensitivity analysis | `scripts/analysis/score_site.py`, `shared_split.py` |
 | Figures | `scripts/reporting/make_figures.py` (writes PDFs into the directory you pass) |
@@ -93,8 +94,9 @@ uv run python scripts/analysis/operating_points.py "$analysis_dir/operating_poin
 uv run python scripts/analysis/shared_split.py "$analysis_dir/shared_split"
 uv run python scripts/analysis/portability_reference.py "$analysis_dir/portability_reference"
 uv run python scripts/analysis/recalibration.py "$analysis_dir/recalibration"
+uv run python scripts/analysis/recalibration_case_mix.py "$analysis_dir/recalibration_case_mix"
 uv run python scripts/reporting/who_targets.py tables
-uv run python scripts/reporting/make_tables.py tables public_recalibration
+uv run python scripts/reporting/make_tables.py tables public_recalibration recalibration_case_mix recalibration_rules
 uv run python scripts/reporting/make_figures.py figures
 ```
 

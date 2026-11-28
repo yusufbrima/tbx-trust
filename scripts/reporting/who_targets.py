@@ -18,8 +18,8 @@ from tbmxai.evaluation.threshold import WHO_TB_SPECIFICITY_TARGETS as TARGETS
 POPULATIONS = {
     "all": "All",
     "adults": "Adults only",
-    "active TB": r"Active vs.\ all negatives",
-    "active TB vs. sick negatives": r"Active vs.\ sick negatives",
+    "active TB": r"Active vs.\ all",
+    "active TB vs. sick negatives": r"Active vs.\ sick",
 }
 MATRIX_SITES = {
     "montgomery": "Montgomery",
@@ -72,10 +72,12 @@ def read_runs(analysis: Path) -> pd.DataFrame:
 
 def latex_table(by_site: pd.DataFrame) -> str:
     rows = []
+    abbreviations = {"montgomery": "MC", "shenzhen": "SZ", "tbx11k": "TBX11K"}
     for row in by_site.to_dict("records"):
         counts = [f"{row[f'{target}_point']} / {row[f'{target}_bounds']}" for target in TARGETS]
-        site = MATRIX_SITES[row["site"]]
-        cells = [site, POPULATIONS[row["population"]], str(row["runs"]), *counts]
+        source = "SZ" if row["source"] == "Shenzhen" else row["source"]
+        transfer = rf"{source} $\to$ {abbreviations[row['site']]}"
+        cells = [transfer, POPULATIONS[row["population"]], str(row["runs"]), *counts]
         rows.append(" & ".join(cells) + r" \\")
     return (
         r"""\begin{table}[htbp]
@@ -83,12 +85,13 @@ def latex_table(by_site: pd.DataFrame) -> str:
 \caption{Attainment at fixed source-validation thresholds. Each cell gives the number of runs
 meeting both numerical targets on the point estimates / on both exact 95\% lower bounds.
 The 2025 two-step values apply to the high-sensitivity test alone within that strategy.
-Active = active TB lesions. Cohort subsets and repeated runs can overlap.}
+SZ = Shenzhen, MC = Montgomery. Active-lesion subsets use all or sick non-TB controls.
+Cohort subsets and repeated runs can overlap.}
 \label{tab:who-targets}
 \setlength{\tabcolsep}{3pt}
 \begin{tabular}{@{}llrrrr@{}}
 \toprule
-Cohort & Population & Runs & 2014 triage & 2025 one-step & 2025 two-step \\
+Transfer & Population & Runs & 2014 triage & 2025 one-step & 2025 two-step \\
  & & & 90/70 & 90/80 & 90/60 \\
 \midrule
 """
@@ -169,7 +172,9 @@ def main() -> None:
     parser.add_argument("--inline", type=Path, help="Update the tables in the manuscript")
     args = parser.parse_args()
     runs = read_runs(args.analysis.expanduser())
-    by_site = summarize(runs, ["site", "population"])
+    reverse = runs["arm"].str.endswith(" [TBX11K-trained]")
+    runs["source"] = reverse.map({True: "TBX11K", False: "Shenzhen"})
+    by_site = summarize(runs, ["source", "site", "population"])
     by_arm = summarize(runs, ["site", "population", "original_test", "arm"])
     tables = {
         "who_targets": latex_table(by_site),

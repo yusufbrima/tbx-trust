@@ -337,6 +337,10 @@ def fig_external_auroc(out: Path) -> None:
     original = original.assign(
         panel=original["site"].map({site: k for k, (_, site) in PANELS.items()})
     )
+    reverse_montgomery = (
+        original["arm"].str.endswith(" [TBX11K-trained]") & original["site"].eq("montgomery")
+    )
+    original.loc[reverse_montgomery, "panel"] = "tbx_mont"
     df = original
     df["arm"] = df["arm"].str.removesuffix(" [TBX11K-trained]")
     df["arm"] = df["arm"].replace({"RAD-DINO (pre-specified)": "RAD-DINO"})
@@ -349,7 +353,9 @@ def fig_external_auroc(out: Path) -> None:
     labels[-1] = r"RAD-DINO ($10^{-5}$)"
 
     titles = {k: title for k, (title, _) in PANELS.items()}
-    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 3.15), sharey=True)
+    if reverse_montgomery.any():
+        titles["tbx_mont"] = r"TBX11K $\rightarrow$ Montgomery"
+    fig, axes = plt.subplots(1, len(titles), figsize=(WIDTH, 3.15), sharey=True)
     fig.subplots_adjust(wspace=0.17, bottom=0.20)
     for j, (p, title) in enumerate(titles.items()):
         ax = axes.flat[j]
@@ -358,7 +364,7 @@ def fig_external_auroc(out: Path) -> None:
         dot_row(ax, df[df["panel"] == p], "auroc")
         ax.set_xlim(0.45, 1.0)
         ax.set_xticks([0.5, 0.7, 0.9])
-        ax.set_title(title)
+        ax.set_title(title.replace(r" $\rightarrow$ ", " →\n"), fontsize=7.5)
     fig.supxlabel("External AUROC", x=0.56, y=0.065)
     fig.legend(
         handles=legend_handles(),

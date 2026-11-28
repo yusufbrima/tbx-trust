@@ -3,10 +3,9 @@
 Writes to OUT_DIR:
   no_shift.csv        what a model with NO site shift would deliver: the threshold is set on the source
                       validation TB cases, so population sensitivity follows the Beta law of its order
-                      statistic; test counts are binomial. Range of sensitivity for one run and for the mean
-                      of an arm's runs, and the chance of meeting the WHO minimum (90/70) on the point
+                      statistic; test counts are binomial. Range of sensitivity for one run,
+                      and the chance of meeting the WHO minimum (90/70) on the point
                       estimate and on both exact lower bounds, for a true specificity of 90 %.
-  arm_no_shift.csv    each arm's mean delivered sensitivity against that range.
   shared_shift.csv    shared-split ensembles: external minus internal sensitivity and specificity at one
                       threshold, with Wald 95 % CIs (threshold noise cancels in the difference).
   sick_negatives.csv  TBX11K per run: active TB against sick-but-non-TB images, with exact lower bounds.
@@ -68,23 +67,18 @@ def main() -> None:
     k_sz = val_cases("transfer/multisite_raddino_from_shenzhen/seed1")
     k_tb = val_cases("multisite_retuned/imagenet/seed1")
     rows = []
-    for site, (n_tb, n_non) in SITES.items():
-        k = k_tb if site == "shenzhen" else k_sz
-        rows.append({"site": site, "val_tb": k, "n_tb": n_tb, "n_non_tb": n_non,
+    scenarios = (
+        ("Shenzhen", "montgomery", k_sz),
+        ("Shenzhen", "tbx11k", k_sz),
+        ("TBX11K", "shenzhen", k_tb),
+        ("TBX11K", "montgomery", k_tb),
+    )
+    for source, site, k in scenarios:
+        n_tb, n_non = SITES[site]
+        rows.append({"source": source, "site": site, "val_tb": k,
+                     "n_tb": n_tb, "n_non_tb": n_non,
                      **simulate(k, n_tb, n_non, rng)})  # fmt: skip
     pd.DataFrame(rows).to_csv(out / "no_shift.csv", index=False)
-
-    op = pd.read_csv(A / "operating_points" / "operating_points.csv")
-    op = op[(op["population"] == "all") & (op["unit"] == "run")]
-    arms = []
-    for (arm, site), g in op.groupby(["arm", "site"], sort=False):
-        k, r, n = (k_tb if site == "shenzhen" else k_sz), len(g), SITES[site][0]
-        s = 1 - rng.beta(rank(k), k - rank(k) + 1, (100_000, r))
-        m = (rng.binomial(n, s) / n).mean(axis=1)
-        lo, hi = np.percentile(m, [2.5, 97.5])
-        arms.append({"arm": arm, "site": site, "runs": r, "mean_sens": g["sens"].mean(), "lo": lo, "hi": hi,
-                     "outside": not lo <= g["sens"].mean() <= hi})  # fmt: skip
-    pd.DataFrame(arms).to_csv(out / "arm_no_shift.csv", index=False)
 
     s = pd.read_csv(A / "shared_split" / "summary.csv")
     n = {"montgomery": (58, 80), "tbx11k": (800, 7462), "shenzhen (internal)": (68, 65)}

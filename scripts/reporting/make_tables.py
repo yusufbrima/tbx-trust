@@ -9,7 +9,7 @@ Writes:
                    two-level (seed, patient) bootstrap interval
   operating.tex    deployed operating points of single runs (plan threshold): mean and range,
                    sensitivity error, oracle specificity at 90 %, runs meeting the WHO minimum
-  programme.tex    referrals, tests per case and missed cases per 1,000 screened at 1 % and 5 %
+  programme.tex    referrals, tests per case and missed cases per 1,000 screened at 1 % and 10 %
   tbx11k.tex       TBX11K by image class: TB vs healthy, TB vs sick-but-non-TB, flags by TB box type
   subsets.tex      adults-only Montgomery and active-TB-only TBX11K operating points
   pretraining.tex  MIMIC CheXpert pretraining: validation AUROC per finding, both backbones
@@ -23,6 +23,9 @@ Writes:
   symptomatic.tex  programme scenario with symptomatic negatives
   tbx11k_overlap.tex  external performance after excluding audited NIH matches
   public_recalibration.tex  local attainment by model, site and WHO target
+  recalibration_rules.tex  sensitivity attainment by threshold percentile
+  recalibration_case_mix.tex  active-lesion recalibration and inactive-lesion flag rates
+  naija_flags.tex  aggregate flag rates and counts by training seed on Naija-CXR
   rankrules.tex    sample sizes for a sensitivity assurance of 90 %, by order-statistic rule
 """
 
@@ -63,6 +66,14 @@ ARM = {
 
 def tex(s: object) -> str:
     return str(s).replace("&", r"\&").replace("%", r"\%").replace("_", r"\_")
+
+
+def model_label(name: str) -> str:
+    if name in ("RAD-DINO", "RAD-DINO (pre-specified)"):
+        return r"RAD-DINO ($10^{-4}$)"
+    if name in ("RAD-DINO, retuned", "RAD-DINO (retuned)"):
+        return r"RAD-DINO ($10^{-5}$)"
+    return tex(name)
 
 
 def pct(v: float) -> str:
@@ -235,14 +246,11 @@ def run_summary(o: pd.DataFrame, population: str) -> pd.DataFrame:
 
 def operating_table() -> str:
     s = run_summary(read(A / "operating_points.csv"), "all")
-    ns = read(REF / "arm_no_shift.csv")
-    out_of_range = {(r["arm"], r["site"]): bool(r["outside"]) for _, r in ns.iterrows()}
     lines = []
     for _, r in s.iterrows():
-        mark = "$^\\dagger$" if out_of_range[(r["arm"], r["site"])] else ""
         lines.append(
             f"  {tex(r['arm'])} & {SITE[r['site']]} & {r['run_auroc']:.3f} & {r['auroc']:.3f} & "
-            f"{pct(r['sens'])}{mark} ({pct(r['sens_min'])}--{pct(r['sens_max'])}) & {100 * (r['sens'] - 0.9):+.0f} & "
+            f"{pct(r['sens'])} ({pct(r['sens_min'])}--{pct(r['sens_max'])}) & {100 * (r['sens'] - 0.9):+.0f} & "
             f"{pct(r['spec'])} ({pct(r['spec_min'])}--{pct(r['spec_max'])}) & {pct(r['oracle'])} & "
             f"{100 * r['spec_difference']:+.0f} & {int(r['who'])}/{int(r['runs'])} & {int(r['who_ci'])}/{int(r['runs'])} \\\\"
         )
@@ -255,8 +263,8 @@ def operating_table() -> str:
         "90\\% sensitivity on the site's ROC. The signed difference (points) subtracts deployed "
         "specificity at delivered sensitivity from the 90\\%-sensitivity oracle. "
         "Runs meeting the WHO minimum (90\\%/70\\%) on the point estimate and on both exact 95\\% lower "
-        "bounds. $^\\dagger$Mean sensitivity outside the range expected with no site shift (\\tableref{tab:noshift}). Montgomery and "
-        "TBX11K rows come from separate training runs. Runs of an arm share seed-specific splits with other arms. The re-tuned "
+        "bounds. Shenzhen-trained Montgomery and TBX11K rows come from separate training runs. "
+        "Runs of an arm share seed-specific splits with other arms. The re-tuned "
         "RAD-DINO arm was added after the pre-specified arm had been scored externally.}\n"
         "\\label{tab:operating}\n{\\resizebox{\\linewidth}{!}{\\footnotesize\\setlength{\\tabcolsep}{3pt}"
         "\\begin{tabular}{llccccccccc}\n\\toprule\n"
@@ -401,7 +409,7 @@ def mimic_discrimination_table() -> str:
         dag = r"$^\dagger$" if r["leaky"] else ""
         name = r["arm"].replace(" (tuned)", "").replace(", MIMIC-pretrained", ", MIMIC")
         lines.append(
-            f"{tex(name)}{dag} & {mimic_ensemble_interval(r)} & "
+            f"{model_label(name)}{dag} & {mimic_ensemble_interval(r)} & "
             f"{mimic_ensemble_interval(r, ruleout=True)}" + r" \\"
         )
     return (
@@ -527,7 +535,7 @@ def recalchecks_table() -> str:
     return (
         "\\begin{table*}[h]\n\\centering\n"
         "\\caption{Checks on the threshold recalibration simulation (TBX11K, 5th-percentile rule, 1{,}000 draws per run, "
-        "averaged over runs; Monte Carlo error about $\\pm$0.01, so 0.92 here and 0.91 in the main 2{,}000-draw analysis agree). "
+        "averaged over runs; Monte Carlo error about $\\pm$0.01). "
         "Exact: the order-statistic bounds, valid for any continuous score distribution, so these rows largely confirm a "
         "theorem; P(WHO), which depends on the score distribution, is the informative check. Density: the kernel density of "
         "the main analysis; empirical: calibration cases resampled from the site's TB scores; held-out: calibrate on $k$ TB "
@@ -542,29 +550,32 @@ def recalchecks_table() -> str:
 
 def noshift_table() -> str:
     n = pd.read_csv(REF / "no_shift.csv")
-    a = read(REF / "arm_no_shift.csv")
+    site_abbr = {"montgomery": "MC", "tbx11k": "TBX11K", "shenzhen": "SZ"}
     lines = []
     for _, r in n.iterrows():
-        g = a[a["site"] == r["site"]]
-        train = "TBX11K" if r["site"] == "shenzhen" else "Shenzhen"
+        source = r.get("source", "TBX11K" if r["site"] == "shenzhen" else "Shenzhen")
+        train = "SZ" if source == "Shenzhen" else source
         lines.append(
-            f"  {train} $\\rightarrow$ {SITE[r['site']]} & {int(r['val_tb'])} & {int(r['n_tb'])} / {int(r['n_non_tb']):,} & "
-            f"{pct(r['sens_lo'])}--{pct(r['sens_hi'])} & {pct(r['p_point'])} & {pct(r['p_bounds'])} & "
-            f"{int(g['outside'].sum())} of {len(g)} \\\\"
+            f"{train} $\\rightarrow$ {site_abbr[r['site']]} & {int(r['val_tb'])} & "
+            f"{int(r['n_tb'])} / {int(r['n_non_tb']):,} & {pct(r['sens_lo'])}--{pct(r['sens_hi'])} & "
+            f"{pct(r['p_point'])} & {pct(r['p_bounds'])}" + r" \\"
         )
     return (
-        "\\begin{table*}[h]\n\\centering\n"
-        "\\caption{What a model with no site shift would deliver. The threshold is the score that reaches 90\\% sensitivity on "
-        "the validation TB cases, so its population sensitivity follows the order-statistic law of \\sectionref{sec:methods}; test "
-        "counts are binomial, and true specificity is set to 90\\%. Range: central 95\\% of delivered sensitivity for one run. "
-        "Meets WHO: chance that such a run meets the minimum on the point estimate and on both exact lower bounds. Last column: "
-        "arms whose mean delivered sensitivity lies outside the corresponding range for the mean of their runs "
-        "(marked in Table~\\ref{tab:operating}).}\n\\label{tab:noshift}\n"
-        "{\\resizebox{\\linewidth}{!}{\\footnotesize\\begin{tabular}{lcccccc}\n\\toprule\n"
-        "Train $\\rightarrow$ test & Validation TB & Test TB / non-TB & Sensitivity range (\\%) & Meets WHO, point (\\%) & "
-        "Meets WHO, bounds (\\%) & Arms outside \\\\\n\\midrule\n"
+        r"""\begin{table}[!htbp]
+\centering
+\caption{Single-run no-shift reference with true specificity fixed at 90\%. SZ denotes Shenzhen
+and MC denotes Montgomery. Validation TB is the number of positive source images.
+Range is the central 95\% of simulated single-run delivered sensitivity. Point and bounds
+give percentages meeting the 2014 triage minimum.}
+\label{tab:noshift}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Train $\to$ test & Val. TB & Test TB/non-TB & Range (\%) & Point & Bounds \\
+\midrule
+"""
         + "\n".join(lines)
-        + "\n\\bottomrule\n\\end{tabular}}}\n\\end{table*}\n"
+        + "\n\\bottomrule\n\\end{tabular}\n\\end{table}\n"
     )
 
 
@@ -644,7 +655,7 @@ def public_recalibration_table() -> str:
     models = list(dict.fromkeys(model for site in sites.values() for model in site.index))
     lines = []
     for model in models:
-        cells = [tex(model)]
+        cells = [model_label(model)]
         for site in sites.values():
             if model in site.index:
                 rates = site.loc[model, columns]
@@ -705,8 +716,8 @@ def tbx11k_overlap_table() -> str:
 \caption{TBX11K external evaluation after excluding """
         + str(removed)
         + r""" NIH ChestX-ray14 matches.
-All runs retain their source-validation thresholds. Sensitivity is identical before and after
-exclusion. Deltas are relative to the full test set. Specificity is in percent and its delta is
+AUROC and specificity are means over runs at fixed source thresholds. Sensitivity is identical
+before and after exclusion. Deltas are relative to the full test set. Specificity is in percent and its delta is
 in percentage points. Counts use point estimates or both 95\% lower bounds, in the
 order [2014 triage, 2025 one-step, 2025 two-step].}
 \label{tab:nih-overlap}
@@ -722,6 +733,98 @@ Model & AUROC & $\Delta$ AUROC & Spec. & $\Delta$ spec. & Point & Bounds \\
 \end{tabular}
 \end{table}
 """
+    )
+
+
+def naija_flags_table() -> str:
+    data = pd.concat(
+        [read(R / "analysis" / name / "per_run.csv") for name in ("naija_site", "naija_site_raddino_lr")]
+    )
+    n_normal, n_other, n_tb = (
+        int(data[f"n_{group}"].unique().item()) for group in ("normal", "other", "tb")
+    )
+    lines = []
+    for model, group in data.groupby("model", sort=False):
+        group = group.sort_values("run")
+        counts = group["flagged_tb"].mul(group["n_tb"]).round().astype(int)
+        by_seed = ", ".join(str(count) for count in counts)
+        lines.append(
+            f"{model_label(model)} & {pct(group['flagged_normal'].mean())}"
+            f" & {pct(group['flagged_other'].mean())} & {by_seed}" + r" \\"
+        )
+    return (
+        "\\begin{table}[!htbp]\n\\centering\n"
+        f"\\caption{{Naija-CXR at the fixed source thresholds. Mean percentages flagged among "
+        f"{n_normal} normal and {n_other} other-disease films, and the number flagged out of "
+        f"{n_tb} report-labelled TB films for each seed in order.}}\n"
+        "\\label{tab:naija-flags}\n"
+        "\\setlength{\\tabcolsep}{4pt}\n\\begin{tabular}{@{}lrrl@{}}\n\\toprule\n"
+        "Model & Normal (\\%) & Other (\\%) & TB flags by seed \\\\\n\\midrule\n"
+        + "\n".join(lines)
+        + "\n\\bottomrule\n\\end{tabular}\n\\end{table}\n"
+    )
+
+
+def recalibration_rules_table() -> str:
+    data = read(R / "analysis" / "recalibration" / "summary.csv")
+    data = data.loc[data["evaluation"].eq("density") & data["site"].isin(("montgomery", "tbx11k"))]
+    lines = []
+    for rule, name in (("q10", "10th percentile"), ("q05", "5th percentile")):
+        rows = data.loc[data["rule"].eq(rule)]
+        means = [
+            rows.loc[rows["site"].eq(site) & rows["k_cases"].eq(k), "p_sens90"].mean()
+            for site, k in (("montgomery", 40), ("tbx11k", 80))
+        ]
+        rates = " & ".join(f"{100 * rate:.1f}" for rate in (*means, rows["p_sens90"].max()))
+        lines.append(f"{name} & {rates}" + r" \\")
+    return (
+        r"""\begin{table}[!htbp]
+\centering
+\caption{Percentage of draws reaching 90\% sensitivity in the full-cohort density simulations
+(2,000 draws per run). The site columns average model means at the stated $k$. The last column
+gives the highest model mean across the evaluated sites and sample sizes.}
+\label{tab:recalibration-rules}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Rule & Montgomery ($k=40$) & TBX11K ($k=80$) & Max. model mean \\
+\midrule
+"""
+        + "\n".join(lines)
+        + "\n\\bottomrule\n\\end{tabular}\n\\end{table}\n"
+    )
+
+
+def recalibration_case_mix_table() -> str:
+    data = read(R / "analysis" / "recalibration_case_mix" / "summary.csv")
+    metrics = ["p_triage_2014", "p_one_step_2025", "p_two_step_2025"]
+    lines = []
+    for model, group in data.groupby("arm", sort=False):
+        row = group.set_index("controls")
+        rates = ["/".join(f"{100 * p:.1f}" for p in row.loc[c, metrics]) for c in ("all", "sick")]
+        lines.append(
+            f"{model_label(model)} & {100 * row.loc['all', 'p_sens90']:.1f} & "
+            f"{rates[0]} & {rates[1]} & {100 * row.loc['all', 'inactive_flag_rate']:.1f}"
+            + r" \\"
+        )
+    return (
+        r"""\begin{table}[!htbp]
+\centering
+\caption{Post hoc TBX11K recalibration with 80 local active-lesion scores and the 5th-percentile
+threshold. The same draws and 660 active-lesion images underpin sensitivity in both comparisons.
+The joint attainment columns show percentages for the 2014 triage, 2025 one-step and 2025
+two-step minimums, respectively, against 7,462 controls or 3,662 sick non-TB controls.
+The last column gives mean flag rates for the 139 inactive-only films at the same thresholds.
+All values are means over the three runs of each model.}
+\label{tab:recalibration-case-mix}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & Sens. $\geq90\%$ & All controls & Sick controls & Inactive flags \\
+\midrule
+"""
+        + "\n".join(lines)
+        + "\n\\bottomrule\n\\end{tabular}\n\\end{table}\n"
     )
 
 
@@ -747,6 +850,9 @@ def main() -> None:
         ("symptomatic", symptomatic_table),
         ("rankrules", rankrules_table),
         ("public_recalibration", public_recalibration_table),
+        ("naija_flags", naija_flags_table),
+        ("recalibration_case_mix", recalibration_case_mix_table),
+        ("recalibration_rules", recalibration_rules_table),
         ("tbx11k_overlap", tbx11k_overlap_table),
     ):
         if not only or name in only:
