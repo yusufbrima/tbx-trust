@@ -61,14 +61,14 @@ ARMS_BASE = {
         "ImageNet",
         {
             "montgomery": "nlm_tb_tuned/cxr_convnext_seeds/seed*",
-            "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-3]",
+            "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-5]",
         },
     ),
     "ConvNeXt-T, MIMIC": (
         "MIMIC",
         {
             "montgomery": "transfer/nlm_convnext_mimicpt/seed*",
-            "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-3]",
+            "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-5]",
         },
     ),
     "ConvNeXt-T, MIMIC, frozen": (

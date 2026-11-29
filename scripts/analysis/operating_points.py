@@ -46,7 +46,7 @@ R = Path("~/tbmxai_runs").expanduser()
 TBX_ANN = Path("~/data/tbx11k/TBX11K/TBX11K/annotations/json").expanduser()
 CARTRIDGE_USD = 7.97
 
-# arm label -> {site: run glob}; protocol: NLM (Montgomery, 5 seeds), multi-site (3 seeds)
+# arm label -> {site: run glob}; protocol: NLM (Montgomery, 5 seeds), multi-site (5 seeds; the two ConvNeXt C1 configs carry seeds 1-10 but the grid uses seed[1-5] for consistency)
 ARMS = {
     "DenseNet-121, ImageNet": {
         "montgomery": "nlm_tb_tuned/cxr_densenet_seeds/seed*",
@@ -56,11 +56,11 @@ ARMS = {
     "DenseNet-121, MIMIC, frozen": {"montgomery": "transfer/nlm_densenet_mimicpt_frozen/seed*"},
     "ConvNeXt-T, ImageNet": {
         "montgomery": "nlm_tb_tuned/cxr_convnext_seeds/seed*",
-        "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-3]",
+        "tbx11k": "multisite/cxr_convnext_from_shenzhen/seed[1-5]",
     },
     "ConvNeXt-T, MIMIC": {
         "montgomery": "transfer/nlm_convnext_mimicpt/seed*",
-        "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-3]",
+        "tbx11k": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-5]",
     },
     "ConvNeXt-T, MIMIC, frozen": {"montgomery": "transfer/nlm_convnext_mimicpt_frozen/seed*"},
     "TorchXRayVision": {

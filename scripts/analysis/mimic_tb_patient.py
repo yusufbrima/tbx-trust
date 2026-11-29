@@ -199,9 +199,11 @@ def stratified_auroc(y: np.ndarray, scores: np.ndarray) -> tuple[float, float, f
     return auc(y, scores), float(lo), float(hi)
 
 
-def evaluate(films: pd.DataFrame, best: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def evaluate(
+    films: pd.DataFrame, best: str, arms: dict[str, str] | None = None
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     rows, finding_rows, ens = [], [], []
-    for arm, pattern in ARMS.items():
+    for arm, pattern in (arms or ARMS).items():
         runs = sorted(glob.glob(str(R / pattern.format(best=best))))
         probs = []
         for run in map(Path, runs):
@@ -269,14 +271,20 @@ def evaluate(films: pd.DataFrame, best: str) -> tuple[pd.DataFrame, pd.DataFrame
 
 
 def main() -> None:
+    # Optional extra arms as "LABEL=RUN_GLOB" after OUT_DIR extend (not replace) the default set,
+    # so the registered Shenzhen-trained table reproduces unchanged when none are given.
     out = Path(sys.argv[1]).expanduser()
     out.mkdir(parents=True, exist_ok=True)
+    arms = dict(ARMS)
+    for spec in sys.argv[2:]:
+        label, pattern = spec.split("=", 1)
+        arms[label] = pattern
     sel = json.loads((R / "transfer/raddino_lr/selection.json").read_text())
     best = sel["selected"].removeprefix("nlm_")
     films, info = cohort()
     (out / "cohort.json").write_text(json.dumps(info, indent=2, default=str))
     print(json.dumps(info, indent=2, default=str), flush=True)
-    per_run, findings, ens = evaluate(films, best)
+    per_run, findings, ens = evaluate(films, best, arms)
     per_run.to_csv(out / "per_run.csv", index=False)
     findings.to_csv(out / "findings.csv", index=False)
     num = [c for c in per_run if c not in ("arm", "run", "leaky")]

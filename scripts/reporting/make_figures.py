@@ -93,7 +93,7 @@ ARMS = [
         False,
         {
             "sz_mont": "nlm_tb_tuned/cxr_convnext_seeds/seed*",
-            "sz_tbx": "multisite/cxr_convnext_from_shenzhen/seed[1-3]",
+            "sz_tbx": "multisite/cxr_convnext_from_shenzhen/seed[1-5]",
             "tbx_sz": "multisite_retuned/imagenet/seed*",
         },
     ),
@@ -103,7 +103,7 @@ ARMS = [
         False,
         {
             "sz_mont": "transfer/nlm_convnext_mimicpt/seed*",
-            "sz_tbx": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-3]",
+            "sz_tbx": "transfer/multisite_convnext_mimicpt_from_shenzhen/seed[1-5]",
             "tbx_sz": "multisite_retuned/mimic/seed*",
         },
     ),
@@ -153,7 +153,9 @@ ARMS = [
 
 # Saliency analyses (Grad-CAM on Montgomery, lung masks), every image-only model analysed:
 # model label -> (short name, init, frozen, training data/protocol, label offset in points).
-SAL_SZ, SAL_MS, SAL_TBX = "Shenzhen (NLM protocol)", "Shenzhen (multi-site protocol)", "TBX11K"
+SAL_SZ = "Shenzhen, Montgomery protocol"
+SAL_MS = "Shenzhen, TBX11K protocol"
+SAL_TBX = "trained on TBX11K"
 SALIENCY = {
     "Shenzhen→Montgomery: CXR DenseNet-121 (tuned)": (
         "DenseNet",
