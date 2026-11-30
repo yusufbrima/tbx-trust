@@ -1,87 +1,52 @@
-# Shenzhen + Montgomery TB chest X-ray sets
+# Shenzhen and Montgomery
 
-Two small public TB datasets from the U.S. National Library of Medicine (Jaeger et al.,
-*Quant Imaging Med Surg* 2014;4(6):475–477). No login is needed.
+| Dataset | TB images | Normal images | NLM Open-i archive |
+| --- | ---: | ---: | --- |
+| Shenzhen | 336 | 326 | `ChinaSet_AllFiles.zip` |
+| Montgomery | 58 | 80 | `NLM-MontgomeryCXRSet.zip` |
 
-| Set | Site | Images | TB / normal | Download |
-|---|---|---|---|---|
-| Shenzhen | Shenzhen No.3 People's Hospital, China | 662 | 336 / 326 | `ChinaSet_AllFiles.zip`, 3.8 GB |
-| Montgomery | Montgomery County TB screening, USA | 138 | 58 / 80 | `NLM-MontgomeryCXRSet.zip`, 0.6 GB |
+The image filename supplies the TB label. The accompanying readings supply age and sex. The
+builder saves radiologist findings in `readings.csv` for reference and the model configs use
+images or demographics as inputs. The collections supply image IDs, so patient-level separation
+cannot be verified. [Dataset paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC4256233/) · [Build recipe](../configs/datasets/nlm_tb.yaml)
 
-Each image comes with a clinical reading: sex, age and the radiologist's finding.
-
-## Workflow
-
-Settings (download folder, dataset folder, run folder) are in `scripts/nlm_tb/env.sh`.
+## Prepare the data
 
 ```bash
-bash scripts/nlm_tb/01_download.sh   # both zips from NLM Open-i; resumable; integrity-checked
-bash scripts/nlm_tb/02_build.sh      # extract, convert, validate, cache resized images
-bash scripts/nlm_tb/03_train.sh      # three models + statistical comparison
+bash scripts/nlm_tb/01_download.sh
+bash scripts/nlm_tb/02_build.sh
 ```
 
-`02_build.sh` runs `tbmxai dataset build configs/datasets/nlm_tb.yaml RAW OUT` (a recipe; the
-older `tbmxai dataset nlm-tb RAW OUT` gives identical output), which writes a
-[standard dataset](DATASETS.md):
+The scripts download to `~/data/nlm_tb` and build to `~/data/tbmxai/nlm_tb` by default. Override
+these paths with `NLM_TB_RAW` and `TBMXAI_NLM_TB`. The build writes the labels, demographics,
+and image manifest and caches resized images. [Path settings](../scripts/nlm_tb/env.sh) · [Dataset format](DATASETS.md)
 
-| File | Content |
-|---|---|
-| `labels.csv` | `patient_id`, `tb` (normal / tb, from the file-name suffix), `site`, `sex`, `age`, `age_group` |
-| `tabular.csv` | `age`, `sex_male`: the model inputs of the demographic and fusion models |
-| `images.csv` | `image_path`, relative to the raw download folder (`image_root`) |
-| `readings.csv` | The radiologist's finding text, for reference only. It is **not loaded**: it states the diagnosis, so using it would leak the label. |
-
-Lung masks in the Montgomery archive are ignored.
-
-## Patient IDs
-
-The sets give one ID per image and no patient identifiers, so the dataset is written with
-`patient_ids: assumed`. Every report says that patient-level splitting cannot be guaranteed.
-This matters little for the main design: test patients come from a different site
-(Montgomery) than training patients (Shenzhen).
-
-## Experiments
-
-All three configs train on Shenzhen (80 % train, 20 % validation) and test on **all of
-Montgomery** with the `external` splitter:
-
-```yaml
-split:
-  name: external
-  params: {column: site, test_values: montgomery, val_size: 0.2}
-```
-
-| Config | Model |
-|---|---|
-| `configs/nlm_tb/demographics_lr.yaml` | Logistic regression on age and sex: a baseline for how much the image adds |
-| `configs/nlm_tb/cxr_densenet.yaml` | DenseNet-121 (ImageNet-pretrained) on the CXR |
-| `configs/nlm_tb/multimodal.yaml` | DenseNet-121 + age/sex MLP, late fusion (one head per input), modality ablation at test time |
-
-Every config loads the same files, so all models see identical samples and the same
-Montgomery test set. `03_train.sh` therefore compares them directly with `tbmxai compare`
-(DeLong, McNemar, paired bootstrap).
-
-## Hyperparameter search
+## Train and test
 
 ```bash
-bash scripts/tmux_job.sh tune bash scripts/nlm_tb/04_tune.sh
+bash scripts/nlm_tb/03_train.sh
 ```
 
-1. **Optuna search** for the CXR and fusion models (30 trials each, median pruning):
-   backbone (DenseNet-121, ResNet-50, ConvNeXt-Tiny), image size, learning rate, weight decay,
-   backbone learning-rate multiplier, head dropout; for fusion also the fusion type
-   (`late`, `gated`, `concat`) and age/sex dropout. Trials train on Shenzhen-train and are
-   scored on Shenzhen-validation; Montgomery is used once, after refitting the best settings.
-2. **Five seeds** of each best setting (`tbmxai cv --folds 0 --seed …`). Each seed re-draws the
-   Shenzhen train/validation split and the initialisation, which shows how much of a
-   difference between models is run-to-run noise.
-3. **Comparison** of the tuned models with the demographics baseline on Montgomery.
+The script runs the three baselines below and compares their predictions on the same test images.
+Pass a single config stem, such as `cxr_densenet`, to run one baseline. All three split Shenzhen
+80/20 for training and validation and hold out Montgomery for testing.
 
-All three configs choose the decision threshold on Shenzhen validation (Youden's J) and early-stop on
-validation loss. The fusion config defaults to `late` fusion: in the first run, `gated` fusion
-learned to ignore age and sex entirely (identical results with and without them).
+| Inputs | Model | Config |
+| --- | --- | --- |
+| Age and sex | Logistic regression | [demographics_lr.yaml](../configs/nlm_tb/demographics_lr.yaml) |
+| Chest X-ray | ImageNet-initialised DenseNet-121 | [cxr_densenet.yaml](../configs/nlm_tb/cxr_densenet.yaml) |
+| Chest X-ray, age and sex | DenseNet-121 and an MLP with late fusion | [multimodal.yaml](../configs/nlm_tb/multimodal.yaml) |
 
-Caveats:
-- With 138 test images, confidence intervals are wide.
-- Montgomery is a screening population, while Shenzhen is hospital-based. A drop in
-  performance from validation to test is expected and is the point of external validation.
+These NLM baselines select the threshold by Youden's J on Shenzhen validation data. The
+multi-site threshold-transfer experiments use a 90% source sensitivity target.
+[Multi-site evaluation](MULTISITE.md)
+
+## Tune the image and fusion baselines
+
+```bash
+bash scripts/nlm_tb/04_tune.sh
+```
+
+The tuning script selects hyperparameters by validation AUROC and reruns the selected configs
+with seeds 1–5 by default. It saves the selected configs and comparisons under
+`~/tbmxai_runs/nlm_tb_tuned`. [Tuning script](../scripts/nlm_tb/04_tune.sh)

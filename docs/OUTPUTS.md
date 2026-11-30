@@ -1,87 +1,48 @@
-# Outputs and reproducibility
+# Run outputs
 
-- [Run folder](#run-folder)
-- [Tables](#tables)
-- [Loading results](#loading-results)
-- [Reproducibility checklist](#reproducibility-checklist)
+By default, a single run writes to `~/tbmxai_runs/<name>/<timestamp>/` for the paper's configs.
+Use `--output-dir` to choose a run directory. Files depend on the configured writers and whether
+the run uses threshold selection, calibration, or explanations.
 
-## Run folder
+| File | Contents |
+| --- | --- |
+| `config.yaml` | Resolved YAML for rerunning the experiment. |
+| `run_info.json` | Git revision, working tree status, seed, package versions, and hashes of the config and input tables. |
+| `splits.csv` | Sample and patient IDs with their split assignments. |
+| `predictions_val.csv`, `predictions_test.csv` | Labels, class probabilities, sample and patient IDs, and available metadata. |
+| `threshold.json`, `calibration.json` | Validation-selected decision threshold or fitted probability calibration parameters, when enabled. |
+| `metrics.json`, `tables/metrics.csv` | Metrics and intervals by split. `tables/subgroups.csv` contains configured subgroup metrics. |
+| `report.html`, `report.md` | Human-readable run summaries. |
+| `model.pkl`, `checkpoints/`, `history.csv` | Saved model and, for neural runs with these outputs enabled, training checkpoints and epoch history. |
+| `xai_samples.csv`, `explanations/` | Explanation sample IDs and saved attribution arrays or tables. |
 
-Each run writes `<output_root>/<name>/<timestamp>/` (or the folder given with `-o`):
+The tables can be saved as CSV, Parquet, or both via `reporting.table_format`. Per-site results
+for the multi-site configs appear in the `site` rows of the subgroup table.
 
-```text
-report.html                  self-contained report with embedded figures
-report.md                    Markdown summary
-metrics.json                 config, cohort, metrics with CIs, subgroups (nested JSON)
-tables/                      tidy long-format tables (CSV and/or Parquet), see below
-figures/                     PNG figures: ROC, calibration, subgroups, modality ablation,
-                             feature importance, saliency galleries, training, tuning
-predictions_{val,test}.csv   sample_id, patient_id, y_true, prob_<class>..., metadata...
-splits.csv                   sample_id, patient_id, split
-xai_samples.csv              samples used for explanations (every class)
-explanations/                <method>.npz + <method>_index.csv (saliency maps),
-                             shap_values.csv, shap_feature_values.csv
-config.yaml                  fully resolved config (re-runnable)
-config_best.yaml             best config after tuning (if tuned)
-tuning/                      Optuna trials, best parameters, study database (if tuned)
-run_info.json                provenance: versions, git commit, CUDA, hashes, command, seed
-protocol.json                protocol used and its fingerprint (if any)
-cohort_summary.json          cohort counts
-model.pkl                    fitted model (pickle; load only trusted files)
-history.csv, checkpoints/    neural models: per-epoch log, best and last checkpoints
-manifest.json                every file in the folder with its size
-```
+## Repeated runs
 
-## Tables
+`tbmxai cv` writes one run directory per seed and fold, such as `seed1` or `seed1_fold0`.
+`cv_runs.csv` holds the metrics for individual runs. `cv_summary.csv` gives the mean, standard
+deviation, and range across runs. With K-fold cross-validation, `oof_predictions_seed1.csv` and
+`oof_metrics.csv` hold pooled test-fold predictions and their metrics.
 
-`tables/` holds every result as a tidy long-format table, ready for pandas, R, seaborn or
-plotly. `tables/schema.json` describes every column.
+## Load or rerun a result
 
-| Table | Columns |
-|---|---|
-| `metrics` | experiment, split, metric, value, lower, upper, confidence, ci_unit, n, n_patients |
-| `subgroups` | experiment, split, column, group, n, metric, value, lower, upper |
-| `modality_ablation` | experiment, available, withheld, n, metric, value, lower, upper |
-| `cohort` | experiment, split, class, n_samples, n_patients |
-| `explanations` | experiment, method, modality, feature, target_class, sample_class, n, importance_mean, importance_std, mean_shap |
-| `training_history` | epoch, train_loss, val_loss, val_\<metric\>..., lr, epoch_time_s |
-| `tuning_trials` | experiment, metric, number, value, state, duration, param:\<path\>... |
-| `data_quality_summary` / `_features` / `_groups` / `_modalities` | Data checks: missingness, flagged features, class balance, availability patterns |
-
-Tables from several runs can be stacked (`pd.concat`) to compare models or folds.
-
-## Loading results
+Use a run created by the synthetic example or substitute your own path.
+[Synthetic example](CONFIGURATION.md#running-a-config)
 
 ```python
-import seaborn as sns
 import tbmxai
 
-run = tbmxai.load_run("~/tbmxai_runs/tb_ehr_xgb/20261115-120000")
-run["config"]           # ExperimentConfig
-run["run_info"]         # provenance
-run["tables"]           # name -> DataFrame
-run["predictions"]      # split -> DataFrame
-run["splits"]           # sample/patient split assignment
-
-auroc = run["tables"]["subgroups"].query("metric == 'auroc'")
-sns.pointplot(data=auroc, x="value", y="group", hue="column", linestyle="none")
+run = tbmxai.load_run("/tmp/tbx-trust-example/run")
+test_predictions = run["predictions"]["test"]
+test_metrics = run["tables"]["metrics"].query("split == 'test'")
 ```
 
-## Reproducibility checklist
+```bash
+uv run tbmxai run /tmp/tbx-trust-example/run/config.yaml \
+    --output-dir /tmp/tbx-trust-example/rerun
+```
 
-1. **Environment.** `uv sync` installs the exact versions in `uv.lock`; `run_info.json`
-   records the versions actually used.
-2. **Code.** Commit before running. `run_info.json` stores the git commit and whether the
-   working tree had uncommitted changes.
-3. **Config.** The resolved `config.yaml` is saved with each run and identified by
-   `run_info.json` → `config_sha256`. Re-run with `tbmxai run <run>/config.yaml`.
-4. **Data.** Input files are fingerprinted (SHA-256) in `run_info.json`. `splits.csv` fixes
-   the patient partition, and a protocol fixes samples, split and explanation set across
-   experiments (`protocol.json` fingerprint).
-5. **Randomness.** `seed` seeds Python, NumPy and PyTorch, the splits and the bootstraps.
-   For bit-exact GPU training set `training.deterministic: true` (slower, and some
-   operations may still be non-deterministic).
-6. **Pretrained weights.** timm and Hugging Face cache downloads. For long-term
-   reproducibility, keep a local copy and point `checkpoint:` at it.
-7. **Reporting.** Report point estimates **with** patient-level CIs, subgroup results, and
-   statistical tests for model comparisons (`tbmxai compare`).
+Use the original dataset version and pretrained weights when rerunning. `run_info.json` identifies
+the environment and input tables, and `splits.csv` records the assignments used for evaluation.
