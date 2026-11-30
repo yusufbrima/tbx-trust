@@ -512,7 +512,7 @@ def fig_saliency(out: Path) -> None:
         ),
     ]
     h += [
-        Line2D([], [], marker=m, ls="", color=MUTED, markersize=5, label=f"trained on {t}")
+        Line2D([], [], marker=m, ls="", color=MUTED, markersize=5, label=t)
         for t, m in SAL_MARK.items()
     ]
     ax.legend(handles=h, loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False, fontsize=6.5)
