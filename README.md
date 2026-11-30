@@ -37,7 +37,7 @@ displays or exports them. The MIMIC subset used in the paper is fixed by seed an
 | Folder | Contents |
 |---|---|
 | `src/tbmxai/` | the framework (data, models, evaluation, saliency) |
-| `configs/` | one YAML per experiment arm (`nlm_tb/`, `multisite/`, `transfer/`, `pretrain/`, `datasets/`, `mimic/`) |
+| `configs/` | one YAML per experiment configuration (`nlm_tb/`, `multisite/`, `transfer/`, `pretrain/`, `datasets/`, `mimic/`) |
 | `scripts/nlm_tb/`, `scripts/multisite/`, `scripts/mimic/` | download and build each data source; training entry points |
 | `scripts/experiments/` | the training runs behind the paper, one script per experiment |
 | `scripts/analysis/` | analyses of the trained runs (contrasts, operating points, recalibration, saliency, sites) |
@@ -48,15 +48,16 @@ displays or exports them. The MIMIC subset used in the paper is fixed by seed an
 
 | What | Config(s) | Command |
 |---|---|---|
-| MIMIC CheXpert pretraining, MIMIC-initialised arms | `configs/pretrain/`, `configs/transfer/*mimicpt*.yaml` | `scripts/experiments/mimic_pretraining_and_transfer.sh` |
-| Shenzhen → Montgomery arms | `configs/nlm_tb/`, `configs/transfer/nlm_*.yaml` | `uv run tbmxai cv CONFIG --folds 0 --seed 1 ... --seed 5` |
-| Shenzhen → TBX11K, TBX11K → Shenzhen | `configs/multisite/`, `configs/transfer/multisite_*.yaml` | as above: 5 seeds for Shenzhen → TBX11K (the C1 arms carry 10: `scripts/experiments/c1_extra_seeds.sh`; the pre-specified contrasts use seeds 1–3), 3 seeds for TBX11K-trained arms |
+| MIMIC CheXpert pretraining, MIMIC-initialised configurations | `configs/pretrain/`, `configs/transfer/*mimicpt*.yaml` | `scripts/experiments/mimic_pretraining_and_transfer.sh` |
+| Shenzhen → Montgomery configurations | `configs/nlm_tb/`, `configs/transfer/nlm_*.yaml` | `uv run tbmxai cv CONFIG --folds 0 --seed 1 ... --seed 5` |
+| Shenzhen → TBX11K, TBX11K → Shenzhen | `configs/multisite/`, `configs/transfer/multisite_*.yaml` | as above with seeds 1–3; then seeds 4–5 for Shenzhen → TBX11K (`scripts/experiments/five_seed_grid_and_tbx11k_trained_scoring.sh`) and seeds 4–10 for the two C1 configurations (`c1_extra_seeds.sh`). TBX11K-trained configurations keep three seeds |
 | Foundation-model references | `configs/transfer/*xrv*.yaml`, `*raddino*.yaml` | `scripts/experiments/foundation_models.sh` |
 | RAD-DINO learning-rate selection | `configs/transfer/raddino_lr/` | `scripts/experiments/raddino_learning_rate.sh`, then `raddino_retuned_scoring.sh` |
 | TBX11K-only re-tune (C5) | `configs/multisite/tune_convnext_tbx11k.yaml` | `scripts/experiments/tbx11k_retune.sh` |
 | Internal split, shared split | `configs/transfer/internal*/` | `scripts/experiments/internal_split.sh`, `shared_split.sh` |
 | Saliency (lung masks, lesion boxes) | — | `scripts/experiments/saliency_lesions.sh`, `saliency_foundation_models.sh` |
 | Naija-CXR scoring | — | `scripts/experiments/naija_scoring.sh` |
+| TBX11K-trained configurations on Naija-CXR and MIMIC | — | `scripts/experiments/five_seed_grid_and_tbx11k_trained_scoring.sh` |
 
 Each script runs its steps in order and logs `OK` / `FAILED` per step; `scripts/tmux_job.sh NAME CMD...`
 runs one in a detached tmux session with a log file. Run one GPU job at a time.
@@ -65,7 +66,7 @@ runs one in a detached tmux session with a log file. Run one GPU job at a time.
 
 | Paper | Script |
 |---|---|
-| Table 2 (pre-specified contrasts, training-variance analysis) | `scripts/analysis/compare_arms.py`, `operating_points.py` |
+| Pre-specified contrasts and seed-paired (training-variance) analysis | `scripts/analysis/compare_arms.py`, `operating_points.py` |
 | External sensitivity, specificity and attainment at fixed thresholds (Section 3.2) | `scripts/analysis/operating_points.py`, `portability_reference.py` → `scripts/reporting/who_targets.py` |
 | Detailed operating points, subsets, programme and TBX11K-class tables | `scripts/analysis/operating_points.py` → `scripts/reporting/make_tables.py` |
 | TBX11K sensitivity analysis excluding NIH matches | `scripts/analysis/check_nih_overlap.py` → `scripts/analysis/tbx11k_nih_overlap.py` → `scripts/reporting/make_tables.py` |
@@ -73,8 +74,8 @@ runs one in a detached tmux session with a log file. Run one GPU job at a time.
 | Figure 2, appendix recalibration figure and model-level attainment table | `scripts/analysis/recalibration.py` → `scripts/reporting/make_figures.py`, `make_tables.py` |
 | Recalibration simulation checks | `scripts/analysis/recalibration_checks.py` |
 | Active-lesion recalibration against all and sick non-TB controls | `scripts/analysis/recalibration_case_mix.py` → `scripts/reporting/make_tables.py` |
-| MIMIC TB site, one film per patient | `scripts/analysis/mimic_tb_site.py`, `mimic_tb_patient.py` |
-| Naija-CXR flag rates and per-seed counts | `scripts/analysis/naija_site.py` → `scripts/reporting/make_tables.py` |
+| MIMIC TB site, one film per patient | `scripts/analysis/mimic_tb_site.py`, `mimic_tb_patient.py` (extra `LABEL=RUN_GLOB` arguments add configurations, e.g. the TBX11K-trained ones) |
+| Naija-CXR flag rates and per-seed counts (Shenzhen- and TBX11K-trained) | `scripts/analysis/naija_site.py` → `scripts/reporting/make_tables.py` |
 | Saliency: lung masks, lesion boxes, overlays | `scripts/analysis/saliency_lungs.py`, `saliency_boxes.py`, `scripts/reporting/saliency_overlays.py` |
 | Shared-split sensitivity analysis | `scripts/analysis/score_site.py`, `shared_split.py` |
 | Figures | `scripts/reporting/make_figures.py` (writes PDFs into the directory you pass) |
@@ -114,7 +115,7 @@ The two-step benchmark applies to the high-sensitivity test within the strategy.
 To reproduce the overlap check, use the built TBX11K dataset and the NIH ChestX-ray14 images in
 `~/data/nih_cxr14/images/` with `Data_Entry_2017_v2020.csv` in `~/data/nih_cxr14/raw/`.
 The second command applies the existing source-validation thresholds to the full and filtered test
-cohorts. The CSV output includes counts for all three WHO benchmarks.
+cohorts, for the first three runs of each configuration (as reported in the paper). The CSV output includes counts for all three WHO benchmarks.
 
 ```bash
 analysis_dir="$HOME/tbmxai_runs/analysis"
@@ -127,6 +128,10 @@ uv run python scripts/reporting/make_tables.py tables tbx11k_overlap
 
 ## Notes
 
+- Runs behind the results: five per Shenzhen-trained configuration on Montgomery (11
+  configurations, 55 runs) and on TBX11K (8 configurations, 40 runs); three per TBX11K-trained
+  configuration. The pre-specified ConvNeXt-T contrasts use the first three seeds, and the
+  MIMIC-versus-ImageNet contrast on TBX11K uses ten seed pairs.
 - The portability analysis sets each run's threshold at 90% sensitivity on its source validation split
   and applies that threshold unchanged to the external site. The recalibration simulation uses
   locally confirmed TB cases to reset the threshold and estimates attainment for all three benchmarks
