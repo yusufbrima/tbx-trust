@@ -1,4 +1,4 @@
-# Threshold Portability and Local Recalibration of Chest Radiograph Models for Tuberculosis Screening and Triage
+# An Empirical Investigation of Robustness and Generalisation in Chest Radiograph Models for Tuberculosis Screening and Triage Across Multiple Data Sources
 
 Code, configurations and analysis scripts for our work.
 
@@ -50,7 +50,7 @@ displays or exports them. The MIMIC subset used in the paper is fixed by seed an
 |---|---|---|
 | MIMIC CheXpert pretraining, MIMIC-initialised arms | `configs/pretrain/`, `configs/transfer/*mimicpt*.yaml` | `scripts/experiments/mimic_pretraining_and_transfer.sh` |
 | Shenzhen → Montgomery arms | `configs/nlm_tb/`, `configs/transfer/nlm_*.yaml` | `uv run tbmxai cv CONFIG --folds 0 --seed 1 ... --seed 5` |
-| Shenzhen → TBX11K, TBX11K → Shenzhen | `configs/multisite/`, `configs/transfer/multisite_*.yaml` | as above, 3 seeds (10 for the C1 arms: `scripts/experiments/c1_extra_seeds.sh`) |
+| Shenzhen → TBX11K, TBX11K → Shenzhen | `configs/multisite/`, `configs/transfer/multisite_*.yaml` | as above: 5 seeds for Shenzhen → TBX11K (the C1 arms carry 10: `scripts/experiments/c1_extra_seeds.sh`; the pre-specified contrasts use seeds 1–3), 3 seeds for TBX11K-trained arms |
 | Foundation-model references | `configs/transfer/*xrv*.yaml`, `*raddino*.yaml` | `scripts/experiments/foundation_models.sh` |
 | RAD-DINO learning-rate selection | `configs/transfer/raddino_lr/` | `scripts/experiments/raddino_learning_rate.sh`, then `raddino_retuned_scoring.sh` |
 | TBX11K-only re-tune (C5) | `configs/multisite/tune_convnext_tbx11k.yaml` | `scripts/experiments/tbx11k_retune.sh` |
