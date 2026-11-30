@@ -815,7 +815,7 @@ threshold. The same draws and 660 active-lesion images underpin sensitivity in b
 The joint attainment columns show percentages for the 2014 triage, 2025 one-step and 2025
 two-step minimums, respectively, against 7,462 controls or 3,662 sick non-TB controls.
 The last column gives mean flag rates for the 139 inactive-only films at the same thresholds.
-All values are means over the three runs of each model.}
+All values are means over the five runs of each model.}
 \label{tab:recalibration-case-mix}
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}lrrrr@{}}

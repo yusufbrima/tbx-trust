@@ -1,4 +1,4 @@
-# An Empirical Investigation of Robustness and Generalisation in Chest Radiograph Models for Tuberculosis Screening and Triage Across Multiple Data Sources
+# An Empirical Investigation of Decision-Threshold Portability and Local Recalibration in Chest Radiograph Models for Tuberculosis Screening and Triage
 
 Code, configurations and analysis scripts for our work.
 
